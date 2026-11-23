@@ -5,7 +5,7 @@ import { BUS_FLEET, N_FLEETS, SERVICE as SERVICES, TRUCK_FLEET } from './fleets'
 import { citizenAge, citizenName, type CitizenInfo } from './citizens';
 import { EDGE_REACH, isTerminalKind, Supply, TRUCK_HOURS, type Job } from './supply';
 import type { SimBuilding, SimKind, SimRoute, SimStats, WorldData } from './types';
-import { APARTMENT_CARS, AWAY, BUS_CAP, BUS_LEN, BUS_SPEED, ERRAND_REACH, FREE_FARE, GAP, HOLD_MAX, isWeekend, LOW_FUEL_KM, LUNCH, MERGE_GAP, METRO, MIDDAY, PARK_MISS_HALF_LIFE, REF_TRIP, RING_GAP, SERVICE, SIG, TANK_KM, THRU_SHARE, TRAM_BIAS, TRAM_CAP, TRANSFER, TRAM_LEN, TRAM_SPEED, TRANSIT_BIAS, TRAVEL, TRUCK_BAN, TRUCK_DWELL, TRUCK_IDLE, TRUCK_LEN, WAIT_MAX, WALK, WALK_SPEED, WALK_TRIP_MAX, WALK_TRIP_MIN, WEEKEND, WEEKEND_WORK } from './tuning';
+import { APARTMENT_CARS, AWAY, BUS_CAP, BUS_LEN, BUS_SPEED, ERRAND_REACH, FREE_FARE, GAP, HOLD_MAX, isWeekend, LOW_FUEL_KM, LUNCH, MERGE_GAP, METRO, MIDDAY, PARK_MISS_HALF_LIFE, REF_TRIP, RING_GAP, SERVICE, SIG, TANK_KM, OFF_TRACK, THRU_SHARE, TRAM_BIAS, TRAM_REVERSE, TRAM_CAP, TRANSFER, TRAM_LEN, TRAM_SPEED, TRANSIT_BIAS, TRAVEL, TRUCK_BAN, TRUCK_DWELL, TRUCK_IDLE, TRUCK_LEN, WAIT_MAX, WALK, WALK_SPEED, WALK_TRIP_MAX, WALK_TRIP_MIN, WEEKEND, WEEKEND_WORK } from './tuning';
 import { Heap } from './heap';
 import { UNSEEN, UnseenTraffic, type Looker } from './unseenTraffic';
 export type { SimBuilding, SimKind, SimRoute, SimStats, WorldData } from './types';
@@ -63,6 +63,8 @@ interface Line {
   length: number;
   buses: number;
   tram: boolean;
+  /** A tram line's roads (world/trams.ts tramSegs): its trams keep to its track, off it only if there is no other way. */
+  track: Set<number> | null;
   metro: boolean;
   /**
    * A subway line set to Line: trains back and forth between its first and last stations, never from the last to the
@@ -987,7 +989,10 @@ export class TrafficSim {
         cands.push({ goal: { edge: e.id, lane, s: clamp(sAt, 2, p.len - 2), penalty: 0 }, d });
         bestD = Math.min(bestD, d);
       }
-      const goals = cands.filter((c) => c.d < bestD + 8).map((c) => c.goal);
+      let goals = cands.filter((c) => c.d < bestD + 8).map((c) => c.goal);
+      // (a tram stops on its track: not on a road across it, where a stop stands at a junction)
+      const track = r.tram && !r.metro && r.track ? new Set(r.track) : null, on = track ? goals.filter((go) => track.has(g.edges[go.edge].seg)) : [];
+      if (on.length) goals = on;
       if (goals.length) stops.push({ x: st.x, y: st.y, goals });
     }
     if (stops.length < 2) return null;
@@ -997,7 +1002,7 @@ export class TrafficSim {
     for (let k = 1; k <= stops.length; k++) cum.push(cum[k - 1] + Math.hypot(stops[k % stops.length].x - stops[k - 1].x, stops[k % stops.length].y - stops[k - 1].y) * detour);
     // (a Line ends at its last station: no leg back to the first, so its length is end to end)
     const shuttle = !!r.metro && !r.rail && !!r.shuttle;
-    return { id: r.id, stops, cum, length: cum[shuttle ? stops.length - 1 : stops.length], buses: Math.max(1, r.buses), tram: !!r.tram, metro: !!r.metro, shuttle, waiting: stops.map(() => []) };
+    return { id: r.id, stops, cum, length: cum[shuttle ? stops.length - 1 : stops.length], buses: Math.max(1, r.buses), tram: !!r.tram, track: r.tram && !r.metro && r.track ? new Set(r.track) : null, metro: !!r.metro, shuttle, waiting: stops.map(() => []) };
   }
 
   /** Transit state keyed by stable ids, so buses and riders survive a world rebuild. */
@@ -1085,7 +1090,7 @@ export class TrafficSim {
       const pt = { x: 0, y: 0, h: 0, a: 0 };
       pieceAt(oldG.pieces[op.kind === 1 ? op.to : d.piece], op.kind === 1 ? 0 : d.s, pt);
       const P = this.g.pieces[np], ns = clamp(projectOnPiece(P, pt.x, pt.y), 0, Math.max(0, P.len - 0.5));
-      const r = this.findRoute([{ lane: np, s: ns, penalty: 0 }], this.busGoals(i));
+      const r = this.findRoute([{ lane: np, s: ns, penalty: 0 }], this.busGoals(i), i);
       if (!r) return false;
       this.piece[i] = np; this.s[i] = ns; this.v[i] = d.v;
       this.route[i] = r.route; this.ri[i] = 0; this.destLane[i] = r.goal.lane; this.destS[i] = r.goal.s; this.want[i] = np;
@@ -1570,6 +1575,8 @@ export class TrafficSim {
     const g = this.g, edges = g.edges, ne = edges.length;
     // A haulage truck counts extra time against roads under a heavy traffic ban (delivering there, it still goes in).
     const banned = vehicle >= this.nCars && vehicle < this.nPeople && this.cls[vehicle] === TRUCK_FLEET && this.banned.length === ne ? this.banned : null;
+    // A tram keeps to its line's track (where its rails are drawn): roads off it cost an hour.
+    const track = vehicle >= this.nPeople ? this.lines[this.busLine[vehicle - this.nPeople]]?.track ?? null : null;
     if (!goals.length || !starts.length) return null;
     const gx = g.pieces[goals[0].lane].x[0], gy = g.pieces[goals[0].lane].y[0];
     // Search arrays are reused between calls; a stamp marks which entries belong to this search.
@@ -1595,7 +1602,7 @@ export class TrafficSim {
       }
       const out = edges[e].out;
       for (let j = 0; j < out.length; j++) {
-        const e2 = out[j], c = this.legCost(e, j, edges[e].len - st.s) + st.penalty + (banned && banned[e2] ? TRUCK_BAN : 0);
+        const e2 = out[j], c = this.legCost(e, j, edges[e].len - st.s) + st.penalty + (banned && banned[e2] ? TRUCK_BAN : 0) + (track && !track.has(edges[e2].seg) ? OFF_TRACK : 0);
         if (seen[e2] !== stamp || c < best[e2]) { seen[e2] = stamp; best[e2] = c; parent[e2] = -2 - k; startOf[e2] = k; heap.push(c + this.h(e2, gx, gy), e2); }
       }
     }
@@ -1610,7 +1617,7 @@ export class TrafficSim {
       }
       const out = edges[e].out;
       for (let j = 0; j < out.length; j++) {
-        const e2 = out[j], through = ge + this.legCost(e, j, edges[e].len) + (banned && banned[e2] ? TRUCK_BAN : 0);
+        const e2 = out[j], through = ge + this.legCost(e, j, edges[e].len) + (banned && banned[e2] ? TRUCK_BAN : 0) + (track && !track.has(edges[e2].seg) ? OFF_TRACK : 0);
         if (seen[e2] !== stamp || through < best[e2]) { seen[e2] = stamp; best[e2] = through; parent[e2] = e; startOf[e2] = startOf[e]; heap.push(through + this.h(e2, gx, gy), e2); }
       }
     }
@@ -1684,11 +1691,16 @@ export class TrafficSim {
     const g = this.g, e = route[ri];
     if (ri === route.length - 1) { this.want[i] = this.destLane[i]; return; }
     let bestLane = -1, bestScore = -Infinity;
+    const tram = this.isTram(i);
     for (const l of g.edges[e].lanes) {
       let score = this.onward(i, l);
       if (score === -Infinity) continue;
-      score -= this.occ[l] * 0.15; // spread across equivalent lanes
-      if (l === this.piece[i]) score += 0.3;
+      // (a tram keeps to the lane its rails are laid in: the outside one, unless the way on is only from another, see world/trams.ts tramTrack)
+      if (tram) score += g.pieces[l].lane * 0.01;
+      else {
+        score -= this.occ[l] * 0.15; // spread across equivalent lanes
+        if (l === this.piece[i]) score += 0.3;
+      }
       if (score > bestScore) { bestScore = score; bestLane = l; }
     }
     this.want[i] = bestLane >= 0 ? bestLane : this.piece[i];
@@ -1722,7 +1734,7 @@ export class TrafficSim {
     const route = this.route[i]!, ri = this.ri[i], g = this.g;
     if (ri >= route.length - 1) return -1;
     const next = route[ri + 1], next2 = ri + 2 < route.length ? route[ri + 2] : -1;
-    const lastNext = ri + 1 === route.length - 1;
+    const lastNext = ri + 1 === route.length - 1, tram = this.isTram(i);
     let best = -1, bs = -Infinity;
     for (const c of g.pieces[l].out) {
       const tgt = g.pieces[g.pieces[c].to];
@@ -1730,7 +1742,7 @@ export class TrafficSim {
       let sc = 0;
       if (lastNext) sc += tgt.id === this.destLane[i] ? 2 : 0;
       else if (next2 >= 0 && tgt.out.some((c2) => g.pieces[g.pieces[c2].to].edge === next2)) sc += g.edges[next].access ? STREET_ONWARD : ONWARD; // (on a highway, however full)
-      sc -= this.occ[tgt.id] * 0.1;
+      sc += tram ? tgt.lane * 0.01 : -this.occ[tgt.id] * 0.1; // (a tram: into the outside lane, where its rails go)
       if (sc > bs) { bs = sc; best = c; }
     }
     return best;
@@ -2166,7 +2178,7 @@ export class TrafficSim {
     }
 
     // ---- discretionary lane changes (MOBIL): move over if it is faster and the new follower can cope
-    else if (p.kind === 0 && !lastEdge && this.laneCool[i] <= 0 && p.len - s > 50 && (ticks > 1 ? (i + Math.floor(this.tick / UNSEEN.every)) % 2 === 0 : (i + this.tick) % 10 === 0)) {
+    else if (p.kind === 0 && !lastEdge && this.laneCool[i] <= 0 && p.len - s > 50 && !this.isTram(i) && (ticks > 1 ? (i + Math.floor(this.tick / UNSEEN.every)) % 2 === 0 : (i + this.tick) % 10 === 0)) {
       const nl = this.mobil(i, pid, s, v);
       if (nl >= 0) {
         const ns = (s * P[nl].len) / p.len;
@@ -2266,7 +2278,8 @@ export class TrafficSim {
 
     // stuck detection: re-plan if waiting too long at a lane end
     if (nv < 0.1) this.stuck[i] += dt; else this.stuck[i] = 0;
-    if (this.stuck[i] > 45 && p.kind === 0 && this.rerouteBudget > 0) { this.rerouteBudget--; this.unstick(i); return; }
+    // (not a tram: it waits on its rails rather than turn off down a road with none)
+    if (this.stuck[i] > 45 && p.kind === 0 && this.rerouteBudget > 0 && !this.isTram(i)) { this.rerouteBudget--; this.unstick(i); return; }
 
     // ---- arrival
     if (lastEdge && s >= this.destS[i]) { this.s[i] = s; if (i >= this.nPeople) this.busAtStop(i, dt); else this.tryArrive(i, dt); return; }
@@ -2515,6 +2528,12 @@ export class TrafficSim {
     this.lastDay = -1;
   }
 
+  /** Is vehicle i a tram (on its rails: see findRoute, chooseWant)? */
+  private isTram(i: number): boolean {
+    const l = i >= this.nPeople ? this.lines[this.busLine[i - this.nPeople]] : undefined;
+    return !!l && l.tram && !l.metro;
+  }
+
   private busGoals(i: number): Goal[] {
     const b = i - this.nPeople, l = this.lines[this.busLine[b]];
     return l.stops[this.busStop[b]].goals;
@@ -2526,9 +2545,16 @@ export class TrafficSim {
       const i = this.nPeople + b;
       if (this.state[i] !== PARKED) continue;
       const l = this.lines[this.busLine[b]], from = l.stops[this.busStop[b]];
-      const st = from.goals.map((go) => ({ lane: go.lane, s: go.s, penalty: 0 }));
+      let st = from.goals.map((go) => ({ lane: go.lane, s: go.s, penalty: 0 }));
+      // A tram starts from where its line brings it into this stop, facing the way it would come in: as it goes on from
+      // there every time round (it can't turn back at a stop), and as its track is laid (world/trams.ts tramPath).
+      if (l.tram && !l.metro && l.stops.length > 1 && (!l.shuttle || this.busStop[b] > 0)) {
+        const back = l.stops[(this.busStop[b] - 1 + l.stops.length) % l.stops.length];
+        const r0 = this.findRoute(back.goals.map((go) => ({ lane: go.lane, s: go.s, penalty: 0 })), from.goals, i);
+        if (r0) st = this.tramStarts(this.busLine[b], this.busStop[b], r0.goal.lane, r0.goal.s);
+      }
       this.busStop[b] = (this.busStop[b] + 1) % l.stops.length;
-      const r = this.findRoute(st, this.busGoals(i));
+      const r = this.findRoute(st, this.busGoals(i), i);
       if (!r || !this.gapAt(st[r.start].lane, st[r.start].s, this.vlen[i] + 4, 16)) { this.busStop[b] = (this.busStop[b] - 1 + l.stops.length) % l.stops.length; continue; }
       this.state[i] = DRIVING;
       this.piece[i] = st[r.start].lane;
@@ -2568,8 +2594,33 @@ export class TrafficSim {
     if (this.busDwell[b] > 0) return;
     this.busDwell[b] = -1;
     this.busStop[b] = (k + 1) % l.stops.length;
-    const r = this.findRoute([{ lane: this.piece[i], s: this.s[i], penalty: 0 }], this.busGoals(i));
+    if (l.tram && !l.metro) {
+      // A tram goes on the way it is facing, or changes ends and goes back from the stop on the other side of the road.
+      const pid = this.piece[i], st = this.tramStarts(li, k, pid, this.s[i]), r = this.findRoute(st, this.busGoals(i), i);
+      if (!r) return;
+      const go = st[r.start];
+      if (go.lane !== pid) {
+        this.occ[pid]--; this.occ[go.lane]++;
+        this.piece[i] = go.lane; this.s[i] = go.s;
+        this.rank[i] = -1;
+        this.fresh.push(i);
+      }
+      this.setBusRoute(i, r);
+      return;
+    }
+    const r = this.findRoute([{ lane: this.piece[i], s: this.s[i], penalty: 0 }], this.busGoals(i), i);
     if (r) this.setBusRoute(i, r);
+  }
+
+  /**
+   * Where a tram at stop k of line li may set off from: the lane it is in (or came into the stop by), or, changing ends
+   * (a tram has a cab at each end), the stop's other lanes, for TRAM_REVERSE seconds more. Its rails are laid the same
+   * way (world/trams.ts tramPath, REVERSE_M).
+   */
+  private tramStarts(li: number, k: number, lane: number, s: number): { lane: number; s: number; penalty: number }[] {
+    const st = [{ lane, s, penalty: 0 }];
+    for (const go of this.lines[li].stops[k].goals) if (go.lane !== lane) st.push({ lane: go.lane, s: go.s, penalty: TRAM_REVERSE });
+    return st;
   }
 
   /** The best bus option between two buildings, or null. */

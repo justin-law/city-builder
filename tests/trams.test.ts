@@ -16,9 +16,12 @@ describe('trams', () => {
     const stops = [{ x: 100, y: 0 }, { x: 300, y: 350 }, { x: 550, y: 0 }];
     const path = tramPath(w.net, stops);
     const len = path.reduce((m, p) => m + p.pts.reduce((a, q, k) => (k ? a + Math.hypot(q.x - p.pts[k - 1].x, q.y - p.pts[k - 1].y) : a), 0), 0);
-    // 100 -> junction -> 350 up the street, back down and on to 550, then back along the avenue to 100.
-    expect(len).toBeGreaterThan(200 + 350 + 350 + 250 + 450 - 5);
-    expect(len).toBeLessThan(200 + 350 + 350 + 250 + 450 + 5);
+    // 100 -> junction -> 350 up the street, back down and on to 550, then back along the avenue to 100. A tram goes on
+    // from a stop the way it came in, so past each of these three stops it runs on to the dead end ahead, turns and
+    // comes back: 50 m up the street, 50 m on along the avenue past 550, and 100 m on past 100.
+    const turns = 2 * 50 + 2 * 50 + 2 * 100;
+    expect(len).toBeGreaterThan(200 + 350 + 350 + 250 + 450 + turns - 5);
+    expect(len).toBeLessThan(200 + 350 + 350 + 250 + 450 + turns + 5);
     const open = openLine(stops, true, w.net), bus = openLine(stops, false, w.net);
     expect(open.track).toBeGreaterThan(0);
     expect(open.cost).toBeGreaterThan(bus.cost);

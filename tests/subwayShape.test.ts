@@ -120,7 +120,8 @@ describe('a bus route or tram line as a Loop or a Line', () => {
     const one = tramPath(net, stops, true), loop = tramPath(net, stops);
     const len = (p: ReturnType<typeof tramPath>) => p.reduce((m, pc) => m + pc.pts.reduce((a, q, k) => (k ? a + Math.hypot(q.x - pc.pts[k - 1].x, q.y - pc.pts[k - 1].y) : a), 0), 0);
     expect(len(one)).toBeCloseTo(1300, -1);
-    expect(len(loop)).toBeCloseTo(2600, -1);
+    // (round the loop a tram goes on past the stops at either end to the dead end 100 m beyond, and turns there: world/trams.ts tramPath)
+    expect(len(loop)).toBeCloseTo(2600 + 2 * 2 * 100, -1);
     const line = openLine(stops, 'tram', net, true), round = openLine(stops, 'tram', net);
     expect(line.track).toBeLessThan(round.track);
     expect(line.vehicles).toBe(round.vehicles); // (the trams go there and back: as far round as the loop, here)

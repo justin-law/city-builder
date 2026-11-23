@@ -35,6 +35,10 @@ export const TRANSFER = { walk: 200, penalty: 120 };
 export const FREE_FARE = 0.8; // a free ride: transit only has to come within this share of its usual margin over the car
 /** Seconds a haulage truck counts against each road in a heavy traffic ban (enough to send through traffic round). */
 export const TRUCK_BAN = 240;
+/** Seconds a tram counts against a road off its line's track (so it keeps to its rails unless there is no other way). */
+export const OFF_TRACK = 3600;
+/** Seconds a tram counts against changing ends at a stop to go back the way it came (world/trams.ts REVERSE_M is the same in metres). */
+export const TRAM_REVERSE = 25;
 export const WAIT_MAX = 900; // seconds before a waiting rider gives up and calls a taxi
 export const SERVICE = 18; // simulated seconds per car at a drive-through window
 export const THRU_SHARE = 0.7; // Burger Barn customers who stay in the car

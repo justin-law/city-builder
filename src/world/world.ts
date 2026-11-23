@@ -37,7 +37,7 @@ import { strengthOf } from './brush';
 import { planBuildingFacing } from './buildings';
 import { isMass, sizeMult, type SizeId } from './sizes';
 import { wedgeFit } from './infill';
-import { mayShuttle, stationSite } from './trams';
+import { mayShuttle, outAndBack, stationSite, tramSegs } from './trams';
 import { KINDS, blocked, handPlacedInWay, isParking, lotCorners, lotGap, lotOf, padBetween, PARKING_REACH, planBuilding, portalSamples, reattach, ROADLESS, siteError, damSiteNear, farmScale, portFill, portRoute, SHIPS_CANT_REACH, type Building, type BuildingKind } from './buildings';
 import { customOutsideLinks, outsideLinks, setOutsideLinks, type OutsideLink } from './outside';
 import type { MetroLock } from './metroLock';
@@ -207,7 +207,7 @@ export class World {
           ...(b.kind === 'seaport' ? { linked: !!portRoute(b) } : {}),
         };
       }), ...gateBuildings(this.net)],
-      routes: this.routes.map((r) => ({ id: r.id, stops: r.stops, buses: r.buses, tram: r.tram, metro: r.metro, ...(r.rail ? { rail: true } : {}), ...(r.shuttle ? { shuttle: true } : {}) })),
+      routes: this.routes.map((r) => ({ id: r.id, stops: r.stops, buses: r.buses, tram: r.tram, metro: r.metro, ...(r.rail ? { rail: true } : {}), ...(r.shuttle ? { shuttle: true } : {}), ...(r.tram && !r.metro ? { track: tramSegs(this.net, r.shuttle ? outAndBack(r.stops) : r.stops) } : {}) })),
       outside: outsideLinks().map((l) => ({ mode: l.mode, x: l.x, y: l.y })),
       netVersion: this.net.version,
     };

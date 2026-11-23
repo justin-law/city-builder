@@ -31,7 +31,7 @@ const CAR_MIX: Record<string, CarMix> = {
 export const carMixOf = (region: string | undefined): CarMix => (region && CAR_MIX[region]) || AMERICAS;
 
 /** Flat-shaded geometry from triangle lists: `shapes[0]` is the base shape, the rest are alternates the shader can switch to. */
-function vehicleGeometry(shapes: VTri[][], lod: number[]): THREE.BufferGeometry {
+export function vehicleGeometry(shapes: VTri[][], lod: number[]): THREE.BufferGeometry {
   const geo = new THREE.BufferGeometry();
   shapes.forEach((tris, k) => {
     const pos: number[] = [], nor: number[] = [], tint: number[] = [];

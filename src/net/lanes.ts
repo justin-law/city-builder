@@ -180,7 +180,7 @@ export function buildLaneGraph(net: NetSnapshot): LaneGraph {
     const centre = cached ? NO_SAMPLES : sampleShape(sh, 4);
     const ids: [number, number] = [-1, -1];
     // A road made one-way carries all its lanes in the one direction (see isOneWay).
-    const one = type.oneWay || !!s.oneWay, nl = dirLanes(s);
+    const nl = dirLanes(s);
     // Lanes that taper away towards an end (a highway losing lanes there): they ease into the lane inside them.
     const [g0, g1] = sh.grow, along: number[] = [];
     if (!cached && (g0 || g1)) { let d = 0; centre.forEach((c, i) => { if (i) d += Math.hypot(c.x - centre[i - 1].x, c.y - centre[i - 1].y); along.push(d); }); }
@@ -190,7 +190,7 @@ export function buildLaneGraph(net: NetSnapshot): LaneGraph {
       const lanes: number[] = [];
       for (let k = 0; k < nl; k++) {
         // Offset to the right of the travel direction, measured from the centreline.
-        const off = one ? (k + 0.5 - nl / 2) * LANE_W : type.median / 2 + (k + 0.5) * LANE_W;
+        const off = laneOffset(s, k);
         let r = cached?.[slot++];
         if (!r) {
           // (how far inward, at sample i, a lane that ends at either end has moved to meet the lane it merges into)
@@ -619,7 +619,17 @@ function mergesFromRight(ein: Edge, eo: Edge, ins: Edge[], laneEnd: (id: number)
   return others > 0;
 }
 
-function connectionCurve(a: { x: number; y: number; dx: number; dy: number }, b: { x: number; y: number; dx: number; dy: number }, uTurn: boolean): Cubic {
+/**
+ * How far lane k (0 the innermost, by the median) of a road runs to the right of its centreline, looking the way it
+ * goes. The lane graph lays its lanes here, and a tram line's rails are laid along its trams' lane (world/trams.ts).
+ */
+export function laneOffset(s: { type: RoadTypeId; lanes: number; oneWay?: 1 | -1 }, k: number): number {
+  const type = ROAD_TYPES[s.type], nl = dirLanes(s);
+  return type.oneWay || s.oneWay ? (k + 0.5 - nl / 2) * LANE_W : type.median / 2 + (k + 0.5) * LANE_W;
+}
+
+/** The way through a junction from the end of one lane (where it is, the way it points) to the start of another. */
+export function connectionCurve(a: { x: number; y: number; dx: number; dy: number }, b: { x: number; y: number; dx: number; dy: number }, uTurn: boolean): Cubic {
   const da = norm2(a.dx, a.dy), db = norm2(b.dx, b.dy);
   const d = Math.hypot(b.x - a.x, b.y - a.y);
   const k = uTurn ? Math.max(11, d) : d * 0.45; // dead-end U-turns swing around the cul-de-sac bulb

@@ -5,7 +5,7 @@ import { bez, cubicLength, tangent, type V2 } from '../net/geometry';
 import type { RoadNetwork, RSeg } from '../net/network';
 import { toonMaterial } from './toon';
 import type { BusRoute } from '../world/world';
-import { lineTrack, outAndBack, stationSite, tramPath, transitRoad } from '../world/trams';
+import { lineTrack, outAndBack, stationSite, tramTrack, transitRoad } from '../world/trams';
 import { railHeight } from './freight';
 
 /** The corners of a shelter's pad and flag pole, along the road and away from it (see buildTransit's local frame). */
@@ -169,31 +169,38 @@ function railway(r: BusRoute): THREE.Group {
 const GAUGE = 1.435, RAIL = 0.24, BED = 2.6;
 const BED_COLOR = new THREE.Color('#a39d90'), RAIL_COLOR = new THREE.Color('#3b3e44');
 
+/** The rails of a tram line (as sim and renderer share it, world/trams.ts tramTrack): the line its trams follow is midway between the two. */
+export const tramLines = (net: RoadNetwork, r: BusRoute) => tramTrack(net, r.shuttle ? outAndBack(r.stops) : r.stops);
+/** How high the top of the rails stands above the road (the trams' wheels stand on it: render/carMesh.ts TramMesh). */
+export const RAIL_TOP = 0.09;
+
 /**
- * A tram line's track: a paved bed with two steel rails on it, in the lane a
- * tram runs in (the outside one, on the right of the way it goes), along the
- * road from each stop to the next. One mesh per line.
+ * A tram line's track: a paved bed with two steel rails on it, down the middle of the lane its trams drive in, along
+ * the road from each stop to the next and through the junctions on the curve the trams take. One mesh per line.
  */
 function rails(net: RoadNetwork, r: BusRoute): THREE.Mesh {
   const pos: number[] = [], col: number[] = [];
   // (a Line's trams come back the same way, on the rails on the other side of the road)
-  for (const pc of tramPath(net, r.shuttle ? outAndBack(r.stops) : r.stops)) {
-    const seg = net.segs.get(pc.seg);
-    const lane = Math.min(1.8, pc.half / 2), off = Math.max(0, pc.half - lane); // (centre of the outside lane)
-    const n = pc.pts.length;
-    for (let k = 0; k + 1 < n; k++) {
-      const a = pc.pts[k], b = pc.pts[k + 1], l = Math.hypot(b.x - a.x, b.y - a.y) || 1;
-      const rx = (b.y - a.y) / l, ry = -(b.x - a.x) / l; // to the right of travel
-      const ha = seg ? net.levelAt(seg, k / (n - 1)) * LEVEL_H : 0, hb = seg ? net.levelAt(seg, (k + 1) / (n - 1)) * LEVEL_H : 0;
-      const strip = (o: number, w: number, lift: number, c: THREE.Color) => {
-        const p = (q: V2, d: number, h: number) => [q.x + rx * d, h + lift, -(q.y + ry * d)];
-        const a0 = p(a, o - w / 2, ha), a1 = p(a, o + w / 2, ha), b0 = p(b, o - w / 2, hb), b1 = p(b, o + w / 2, hb);
+  for (const L of tramLines(net, r)) {
+    const n = L.x.length;
+    if (n < 2) continue;
+    // Each point's right, square to the track there (half way round a bend between the stretches either side of it).
+    const rx: number[] = [], ry: number[] = [];
+    for (let k = 0; k < n; k++) {
+      const a = k > 0 ? k - 1 : L.closed ? n - 1 : 0, b = k < n - 1 ? k + 1 : L.closed ? 0 : n - 1;
+      const dx = L.x[b] - L.x[a], dy = L.y[b] - L.y[a], l = Math.hypot(dx, dy) || 1;
+      rx.push(dy / l); ry.push(-dx / l);
+    }
+    const strip = (o: number, w: number, lift: number, c: THREE.Color) => {
+      const p = (k: number, d: number) => [L.x[k] + rx[k] * d, L.h[k] + lift, -(L.y[k] + ry[k] * d)];
+      for (let k = 0; k < (L.closed ? n : n - 1); k++) {
+        const j = (k + 1) % n, a0 = p(k, o - w / 2), a1 = p(k, o + w / 2), b0 = p(j, o - w / 2), b1 = p(j, o + w / 2);
         pos.push(...a0, ...b0, ...b1, ...a0, ...b1, ...a1);
         for (let v = 0; v < 6; v++) col.push(c.r, c.g, c.b);
-      };
-      strip(off, BED, 0.06, BED_COLOR);
-      for (const side of [-1, 1]) strip(off + (side * GAUGE) / 2, RAIL, 0.09, RAIL_COLOR);
-    }
+      }
+    };
+    strip(0, BED, RAIL_TOP - 0.03, BED_COLOR);
+    for (const side of [-1, 1]) strip((side * GAUGE) / 2, RAIL, RAIL_TOP, RAIL_COLOR);
   }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));

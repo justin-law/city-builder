@@ -17,9 +17,10 @@ import { Constructions } from './render/construction';
 import { bez } from './net/geometry';
 import type { Building } from './world/buildings';
 import type { NetSnapshot } from './net/network';
-import { busGeometry, tramGeometry, CarMesh, SERVICE_VEHICLES, TRUCK_COLORS, truckGeometry } from './render/carMesh';
+import { TramMesh } from './render/tramMesh';
+import { busGeometry, CarMesh, SERVICE_VEHICLES, TRUCK_COLORS, truckGeometry } from './render/carMesh';
 import { buildUturns } from './render/uturnMesh';
-import { buildTransit } from './render/transitMesh';
+import { buildTransit, tramLines } from './render/transitMesh';
 import { buildTransitOverlay } from './render/transitOverlay';
 import { SignalMesh } from './render/signalMesh';
 import { forceSnow, holeMaterial, LOOK, toonMaterial } from './render/toon';
@@ -336,7 +337,7 @@ const signals = new SignalMesh();
 view.scene.add(signals.group);
 const buses = new CarMesh(busGeometry(), ['#f08a24']);
 view.scene.add(buses.mesh);
-const trams = new CarMesh(tramGeometry(), ['#d8322b']);
+const trams = new TramMesh(['#d8322b']);
 view.scene.add(trams.mesh);
 const trucks = new CarMesh(truckGeometry(), TRUCK_COLORS);
 view.scene.add(trucks.mesh);
@@ -742,6 +743,8 @@ function drawTransit(): void {
   disposeTree(transit);
   transit = buildTransit(world.routes, world.net);
   view.scene.add(transit);
+  // (the trams are drawn on the rails just laid)
+  trams.setTracks(world.routes.filter((r) => r.tram && !r.metro).flatMap((r) => tramLines(world.net, r)));
   drawnRoutes = `${world.net.version}:${terrainVersion}:${hillVersion}:${JSON.stringify(world.routes)}`;
 }
 /**
@@ -1724,4 +1727,4 @@ if (sharedWorld) {
 }
 if (landing && globe) void globe.land();
 
-Object.assign(window, { game: { setRegion, setSnow: forceSnow, get lowRes() { return lowRes; }, get baseMap() { return baseMap; }, get overviews() { return overviews; }, get farRoads() { return farRoads; }, get realMap() { return realMap; }, get ground() { return ground; }, world, view, terrainChanged, tools, cars, buses, trucks, water, waterMesh, hillMesh, drawPlots, drawZones, rebuilt, roads, lots, worker, hud, signals, trees, demolitions, constructions, minimap, daylight, streetlights, life, freight, globe: () => globe, plane: () => plane, waterAt: waterDepth } });
+Object.assign(window, { game: { setRegion, setSnow: forceSnow, get lowRes() { return lowRes; }, get baseMap() { return baseMap; }, get overviews() { return overviews; }, get farRoads() { return farRoads; }, get realMap() { return realMap; }, get ground() { return ground; }, world, view, terrainChanged, tools, cars, buses, trams, trucks, water, waterMesh, hillMesh, drawPlots, drawZones, rebuilt, roads, lots, worker, hud, signals, trees, demolitions, constructions, minimap, daylight, streetlights, life, freight, globe: () => globe, plane: () => plane, waterAt: waterDepth } });
