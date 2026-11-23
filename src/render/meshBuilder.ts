@@ -87,13 +87,13 @@ export class MeshBuilder {
    * bottom face, so that it isn't hollow seen from below (balconies, canopies, beams: Street View looks up at them); by default
    * anything raised clear of the ground has one. Pass false for what sits on something (roof clutter, a tier on a podium).
    */
-  box(cx: number, cy: number, w: number, d: number, y0: number, h: number, ux: number, uy: number, color: string, top?: string, under = y0 >= RAISED): void {
+  box(cx: number, cy: number, w: number, d: number, y0: number, h: number, ux: number, uy: number, color: string | RGB, top?: string, under = y0 >= RAISED): void {
     const vx = -uy, vy = ux;
     const corner = (su: number, sv: number, y: number) => [cx + ux * su * w / 2 + vx * sv * d / 2, y, -(cy + uy * su * w / 2 + vy * sv * d / 2)];
     const y1 = y0 + h;
     const p = [corner(-1, -1, y0), corner(1, -1, y0), corner(1, 1, y0), corner(-1, 1, y0)];
     const q = [corner(-1, -1, y1), corner(1, -1, y1), corner(1, 1, y1), corner(-1, 1, y1)];
-    const base = rgb(color);
+    const base = Array.isArray(color) ? color : rgb(color);
     this.quad(q[0], q[1], q[2], q[3], top ? rgb(top) : base, [0, 1, 0]);
     if (under) this.quad(p[0], p[3], p[2], p[1], base, [0, -1, 0]);
     if (h < 0.1) return; // flat pads need no sides

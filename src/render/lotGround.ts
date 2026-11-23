@@ -1,5 +1,6 @@
 import { localPoint, type Block, type Building, type BuildingKind } from '../world/buildings';
 import { DUST_EARTH, RED_EARTH, SAND_EARTH } from '../world/layouts/regional';
+import { bareColour } from '../world/climate';
 import { regionById, worldRegion } from '../world/regions';
 import { sizeOf } from '../world/sizes';
 import { crown } from './foliage';
@@ -46,24 +47,35 @@ const KEEP = new Set<string>([GROUND_MATERIALS.brickPaving, GROUND_MATERIALS.gra
 
 /**
  * Where yards and the ground inside blocks are bare earth, not lawn (the real-places check, 20 November, from above: Lagos, Aburi,
- * Soweto, Cairo, Riyadh, Delhi): red laterite in Sub-Saharan Africa (sand in the dry Sahel), sand and dust in the Middle East and
- * North Africa, dust in South Asia where it is dry. Null: lawn, the ground itself.
+ * Soweto, Cairo, Riyadh, Delhi): Sub-Saharan Africa, the Middle East and North Africa, and South Asia where it is dry. Null: lawn, the
+ * ground itself.
+ *
+ * The earth is the land's own bare ground for the place (world/climate.ts bareColour, as the terrain draws it: red laterite in West Africa,
+ * sand in the Sahel and the deserts, tan soil elsewhere), a touch darker for being trodden, so a yard reads as the same earth as the land
+ * round it. (It was one red laterite for all of Africa, which stood out as a different brown wherever the land isn't red.)
  */
-export function yardEarth(region: string | undefined, dryness: number): string | null {
-  if (region === 'subSaharan') return dryness > 0.75 ? SAND_EARTH : RED_EARTH;
-  if (region === 'mena') return SAND_EARTH;
-  if (region === 'southAsia') return dryness >= 0.45 ? DUST_EARTH : null;
-  return null;
+export function yardEarth(region: string | undefined, dryness: number, warmth = 0.95, flavour = 0): string | null {
+  if (region !== 'subSaharan' && region !== 'mena' && !(region === 'southAsia' && dryness >= 0.45)) return null;
+  const [r, g, b] = bareColour({ dryness, warmth }, flavour);
+  const hex2 = (x: number) => Math.round(Math.max(0, Math.min(1, x * TRODDEN)) * 255).toString(16).padStart(2, '0');
+  return `#${hex2(r)}${hex2(g)}${hex2(b)}`;
 }
+/** How much darker a yard's earth is than the bare land round it (packed by feet). */
+const TRODDEN = 0.94;
+/** The layouts' own earth colours (layouts/regional.ts), drawn as the place's earth (yardEarth) where there is one. */
+const LAYOUT_EARTHS = new Set<string>([RED_EARTH, SAND_EARTH, DUST_EARTH]);
 
 let dry = false;
 let earth: string | null = null;
 let era = 0;
 const listeners: (() => void)[] = [];
-/** How dry the place is (0 to 1, world/climate.ts): over 0.6 the service yards are gravel. Tells `onGroundEra` when that changes. */
-export function setDryness(d: number): void {
+/**
+ * How dry the place is (0 to 1, world/climate.ts): over 0.6 the service yards are gravel; and its warmth and bare ground's flavour
+ * (climate.ts flavourAt), for the colour of bare-earth yards. Tells `onGroundEra` when that changes.
+ */
+export function setDryness(d: number, warmth?: number, flavour = 0): void {
   // (and the world's region: where yards are bare earth, see yardEarth)
-  const e = yardEarth(regionById(worldRegion().id)?.key, d);
+  const e = yardEarth(regionById(worldRegion().id)?.key, d, warmth, flavour);
   if ((d > 0.6) === dry && e === earth) return;
   dry = d > 0.6;
   earth = e;
@@ -88,7 +100,9 @@ export function materialOf(kind: GroundKind): string | null {
   }
 }
 /** A material as the vertex colour the lot meshes take (paving greys as they are, the rest marked to keep their own colour). */
-export const groundColour = (c: string): string | [number, number, number] => (KEEP.has(c) ? unpaved(c) : c);
+export const groundColour = (c: string): string | [number, number, number] => (KEEP.has(c) || c === earth ? unpaved(c) : c);
+/** A layout's paving (Building.paved) as drawn: its earth as the place's earth (see yardEarth), kept from the paving's recolouring. */
+export const pavedColour = (c: string): string | [number, number, number] => (LAYOUT_EARTHS.has(c) ? unpaved(earth ?? c) : c);
 
 const RESIDENTIAL = new Set<BuildingKind>(['apartments', 'walkup', 'rowhouse']);
 const COMMERCIAL = new Set<BuildingKind>(['tower', 'shops', 'storefront', 'smalloffice']);

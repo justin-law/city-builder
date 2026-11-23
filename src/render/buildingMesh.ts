@@ -9,7 +9,7 @@ import { footprint } from '../world/wedge';
 import { MeshBuilder, RAISED, joinChunks, type Chunk } from './meshBuilder';
 import { sizeOf } from '../world/sizes';
 import { CAR_STYLES, parkedCarTris, type VTri } from './vehicle';
-import { drawLotGround, groundEra } from './lotGround';
+import { drawLotGround, groundEra, pavedColour } from './lotGround';
 import { chimneyBoxes } from './chimneys';
 
 const LOT = '#555a66', LINE = '#f2efe6';
@@ -113,7 +113,7 @@ function buildOne(original: Building): Chunk {
     // Paved areas
     for (const p of b.paved) {
       const c = localPoint(b, p.u, p.v);
-      const color = p.color ?? LOT;
+      const color = pavedColour(p.color ?? LOT);
       m.box(c.x, c.y, p.w, p.d, 0, 0.04, b.ux, b.uy, color);
       if (p.noApron || !b.access) continue;
       // Connect to the street: an apron across the sidewalk (which sits 2 m in front of the lot),
@@ -200,7 +200,7 @@ const TALL = 12;
  */
 function plainOne(m: MeshBuilder, b: Building, level: number): void {
   drawLotGround(m, b, false, YARD_GREENS);
-  for (const p of b.paved) { const c = localPoint(b, p.u, p.v); m.box(c.x, c.y, p.w, p.d, 0, 0.04, b.ux, b.uy, p.color ?? LOT); }
+  for (const p of b.paved) { const c = localPoint(b, p.u, p.v); m.box(c.x, c.y, p.w, p.d, 0, 0.04, b.ux, b.uy, pavedColour(p.color ?? LOT)); }
   for (const k of b.blocks) {
     if (k.h < 0.05 || (k.plain && k.w === 1.9 && k.d === 4.4 && k.h === 1.4) || k.detail || k.fireEscape) continue; // (roof colour markers, parked cars, what is only drawn up close)
     if (k.tank !== undefined) { blockBox(m, b, k, (k.y0 ?? 0) - k.tank, k.h + k.tank, k.color, undefined, false); continue; } // (a tank and its legs: one box)

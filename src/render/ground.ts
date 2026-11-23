@@ -1,7 +1,8 @@
-import { climateOf, grassColour } from '../world/climate';
+import { climateOf, flavourAt, grassColour } from '../world/climate';
 import { CLIMATE_PX, composeClimate, decodeRgbaPng, monthFor, sharesAtPlane, type CellGround, type GroundMessage, type SeasonMode } from '../world/groundMap';
 import { EARTH_RADIUS } from '../world/geo';
-import { cellAt, cellId, cellsOver, ROUND, sameWindow, type PlaneWindow } from '../world/plane';
+import { cellAt, cellId, cellsOver, ROUND, sameWindow, unmerc, type PlaneWindow } from '../world/plane';
+import { worldRegion } from '../world/regions';
 import { loadGroundWorld, setWorldSeason, whenSeasons } from './groundWorld';
 import { GRASS_UNIFORMS, setSnow } from './toon';
 import { setDryness } from './lotGround';
@@ -114,7 +115,11 @@ export class Ground {
     const count = new Map<number, number>();
     for (const k of koppen) if (k) count.set(k, (count.get(k) ?? 0) + 1);
     const top = [...count].sort((a, b) => b[1] - a[1])[0]?.[0];
-    if (koppen.length) setDryness(climateOf(top ?? 0).dryness); // (the lots' yards: gravel in a dry place)
+    if (koppen.length) {
+      // (the lots' yards: gravel in a dry place, and bare earth the colour of the land's own: see lotGround.ts yardEarth)
+      const c = climateOf(top ?? 0), w = this.window;
+      setDryness(c.dryness, c.warmth, w ? flavourAt(unmerc({ x: w.x, y: w.y }), worldRegion().country) : 0);
+    }
     const to = forcedTint ?? (top && !this.worldIn ? grassColour(climateOf(top)) : DEFAULT_TINT);
     GRASS_UNIFORMS.uBase.value.set(to[0], to[1], to[2]);
     this.changed();

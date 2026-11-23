@@ -1054,7 +1054,7 @@ function setRegion(key: string | null): boolean {
   const typical = key ? TYPICAL_CLIMATE[key as RegionKey] : undefined;
   if (!currentMap().onGlobe) {
     forceGroundTint(typical ? grassColour(typical) : null);
-    setDryness(typical?.dryness ?? 0);
+    setDryness(typical?.dryness ?? 0, typical?.warmth);
     trees.reset();
     trees.update(world.net, world.buildings, `${buildingsKey()}:${urbanGround.version}:${key}`, urbanCells, bareGround());
     view.invalidate();
