@@ -2,6 +2,8 @@ import type { Building } from '../buildings';
 import { landfillDocks } from './civic';
 import { dock, localSpace, OFFICE_NAMES, stallRows } from '../layoutParts';
 import { sizeOf } from '../sizes';
+import { regionById, styleKey, worldRegion } from '../regions';
+import { streetOffice } from './regionalWork';
 
 // ---- offices, industry, and the first three utilities: power, water and the landfill
 
@@ -12,6 +14,7 @@ const LANDFILL_NAMES = ['COUNTY LANDFILL', 'MOUNT TRASHMORE', 'REGIONAL WASTE AU
 
 /** Office parks: twin mid-rise glass blocks, a low sprawling campus round a lawn, or one big glass box. */
 export function officeLayout(b: Building, rnd: () => number): void {
+  if (styleKey(b) === 'streetOffice') { streetOffice(b, rnd, regionById(worldRegion().id)?.key); return; } // (layouts/regionalWork.ts)
   const [name, bg, fg] = OFFICE_NAMES[(rnd() * OFFICE_NAMES.length) | 0];
   const style = (rnd() * 3) | 0;
   if (sizeOf(b) !== 'medium') { officeSized(b, rnd, style); b.sign = { text: name, bg, fg }; return; }

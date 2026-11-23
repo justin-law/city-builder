@@ -93,8 +93,8 @@ function crown(b: Building, rnd: () => number, u: number, v: number, w: number, 
     const y = top + 3.2;
     for (const s of [-1, 1]) {
       b.blocks.push({ u, v: v + s * (d / 2 - 0.2), w: w - 0.2, d: 0.4, h: 0.6, y0: y, color: wall, plain: true });
-      b.blocks.push({ u: u + s * (w / 2 - 0.2), v, w: 0.4, d: d - 1, h: 0.6, y0: y, color: wall, plain: true });
-      b.blocks.push({ u: u + s * (w / 2 - 0.2), v: v + s * (d / 2 - 0.2), w: 0.4, d: 0.4, h: 3.2, y0: top, color: wall, plain: true }); // (two of its posts: the rest stand on the plant room)
+      b.blocks.push({ u: u + s * (w / 2 - 0.2), v, w: 0.4, d: d - 0.4, h: 0.6, y0: y, color: wall, plain: true }); // (to the corner posts)
+      for (const t of [-1, 1]) b.blocks.push({ u: u + s * (w / 2 - 0.2), v: v + t * (d / 2 - 0.2), w: 0.4, d: 0.4, h: 3.2, y0: top, color: wall, plain: true }); // (a post at each corner: the beams stand on them)
     }
     b.blocks.push({ u, v, w: w * 0.4, d: d * 0.4, h: 3.8, y0: top, color: wall, plain: true }); // the plant room, holding it up in the middle
     return 0;
@@ -147,7 +147,7 @@ export function seaCorridor(b: Building, rnd: () => number): void {
       b.blocks.push({ u, v: face - 0.8, w: w - 0.4, d: 1.6, h: 0.22, y0: y, color: '#d9d6cf', plain: true }); // the corridor,
       b.blocks.push({ u, v: face - 1.55, w: w - 0.4, d: 0.1, h: 1, y0: y + 0.22, color: accent, plain: true, detail: true }); // its parapet
     }
-    for (const s of [-1, 1]) b.blocks.push({ u: u + s * (w / 2 + 1.4), v: v - 0.5, w: 3.4, d: Math.min(7, d - 1), h: h + (s === 1 ? 2.6 : 0), color: accent, roof: 'flat', plain: true }); // the cores
+    for (const s of [-1, 1]) b.blocks.push({ u: u + s * (w / 2 + 1.4), v: v - 0.5, w: 3.4, d: Math.min(7, d - 1), h: h + (s === 1 ? 2.6 : 1.2), color: accent, roof: 'flat', plain: true }); // the cores
     if (!hip) for (let k = 0; k < 3; k++) b.blocks.push({ u: u - w / 2 + 3 + k * (w - 6) / 2, v: v + d / 2 - 2, w: 1.6, d: 1.6, h: 1.6, y0: h + 0.5, color: '#c9ccd1', plain: true, tank: 0.5 });
   };
   const w = b.w - 11, d = 11, front = 4.5;

@@ -31,7 +31,8 @@ export const WORK_LOOKS: Partial<Record<RegionKey, WorkLook>> = {
   mediterranean: { front: 'medFront', walls: ['#efe3c8', '#e8cfa4', '#f2e6d0', '#e4c18e'], glass: ['#5a7a8c', '#4a6a7c'], shed: ['#efe3c8', '#e4d6bd', '#d9cdb5'], shedRoof: ['#b8553a', '#c4643f'], pitched: true },
   westernEurope: { front: 'westernFront', walls: ['#e8dcc4', '#e3d6bd', '#ddd2bf', '#d6cab2'], glass: ['#5a6a78', '#6b7f8c'], shed: ['#c9ccd1', '#b9bec4', '#8fa3b0'], shedRoof: ['#646a72', '#5a6068'] },
   centralEurope: { front: 'dutchFront', walls: ['#8e4a3a', '#d9d6cf', '#f1ece0', '#7a3f33'], glass: ['#4a5f78', '#3f5466'], shed: ['#8e4a3a', '#c9ccd1', '#2f5d7c'], shedRoof: ['#5a6068', '#7a7f87'] },
-  nordic: { front: 'nordicFront', walls: ['#a8352c', '#e9e2d0', '#3d3a36', '#c98b2e'], glass: ['#4a5f78', '#5a6a78'], shed: ['#a8352c', '#3e5d47', '#2f3238', '#e9e2d0'], shedRoof: ['#2f3238', '#3d3a36'], pitched: true },
+  // (Nordic offices in render, dark brick and grey: Falu red is the houses', not the offices')
+  nordic: { front: 'nordicFront', walls: ['#e9e2d0', '#3d3a36', '#8a8f96', '#c9a27e', '#b9c4b0'], glass: ['#4a5f78', '#5a6a78'], shed: ['#a8352c', '#3e5d47', '#2f3238', '#e9e2d0'], shedRoof: ['#2f3238', '#3d3a36'], pitched: true },
   britishIsles: { front: 'britishFront', walls: ['#9a4a35', '#a85a40', '#c9a77c', '#d8cfc0'], glass: ['#4a5f78', '#3f5466'], shed: ['#5a6a7a', '#3f6b4a', '#8a9097'], shedRoof: ['#5a6068', '#4f555d'], pitched: true },
   easternEurope: { front: 'easternFront', walls: ['#c9c6bd', '#d2ccbd', '#e3d6bd', '#bdbab2'], glass: ['#5a6a78', '#4a6a5a'], shed: ['#c9c6bd', '#9a9a96', '#5a7a6a'], shedRoof: ['#6f7a72', '#5a6068'], pitched: true },
   mena: { front: 'menaFront', walls: ['#e6d3b0', '#dcc49a', '#efe4cc', '#cdb48a'], glass: ['#3f8a8a', '#2f6f8a', '#8a7a5a'], crown: 'spire', shed: ['#e6d3b0', '#efe4cc', '#d8c3a0'], shedRoof: ['#efeeea', '#d9d6cf'] },
@@ -147,4 +148,29 @@ export function pencilOffices(b: Building, rnd: () => number): void {
   for (let u = -b.w / 2 + 3; u < b.w / 2 - 3; u += 3.2) b.spaces.push(localSpace(b, u, b.d - 4, 1));
   underground(b, 10, 0, b.d - 2);
   b.jobs = Math.round(n * bw * d * 6 / 25);
+}
+
+/**
+ * Offices as most of the world's cities build them (the real-places audit, 23 November: outside North America an office was a campus set
+ * back behind its car park, where Tokyo, Paris, Bangkok or Cairo build to the street): a block of five to nine storeys along the street,
+ * shops in its glazed ground floor, wings back down both sides round a court, the cars under it. In the region's walls and glass
+ * (WORK_LOOKS); in one of three forms: the plain block, its top two floors set back, or a taller corner at one end.
+ */
+export function streetOffice(b: Building, rnd: () => number, region: RegionKey | undefined): void {
+  const look = (region && WORK_LOOKS[region]) || WORK_LOOKS.westernEurope!;
+  const wall = pick(rnd, look.walls), glass = pick(rnd, look.glass), size = sizeOf(b), form = (rnd() * 3) | 0;
+  const floors = (size === 'small' ? 4 : size === 'large' ? 7 : 5) + ((rnd() * 4) | 0), F = 3.5, base = 4.4, top = base + (floors - 1) * F;
+  const W = b.w - 3, depth = Math.min(16, b.d * 0.3), front = 2, wingD = Math.min(b.d - front - depth - 6, 44);
+  const bands = 'bands' as const, setback = form === 1 ? 2 : (rnd(), 0); // (bands: a block of offices in a grid of windows cost a quarter more than the campus)
+  b.blocks.push({ u: 0, v: front + depth / 2, w: W, d: depth, h: base, color: '#c9ccd1', roof: 'flat', windows: 'bands', glass: '#3a4048' }); // the shops
+  b.blocks.push({ u: 0, v: front + depth / 2, w: W, d: depth, h: top - base - setback * F, y0: base, color: wall, roof: 'flat', glass, windows: bands });
+  if (setback) b.blocks.push({ u: 0, v: front + depth / 2 + 2, w: W - 6, d: depth - 4, h: setback * F, y0: top - setback * F, color: wall, roof: 'flat', glass, windows: bands });
+  if (form === 2) { const s = rnd() < 0.5 ? -1 : 1; b.blocks.push({ u: s * (W / 2 - 9), v: front + depth / 2, w: 18, d: depth + 0.4, h: 3 * F, y0: top, color: wall, roof: 'flat', glass, windows: bands }); }
+  if (wingD > 10) for (const s of [-1, 1]) b.blocks.push({ u: s * (W / 2 - 8), v: front + depth + wingD / 2 - 0.3, w: 16, d: wingD + 0.6, h: top - F, color: wall, roof: 'flat', glass, windows: bands }); // (into the front a little: in one plane the two would fight)
+  b.blocks.push({ u: 0, v: front - 0.9, w: 10, d: 1.8, h: 0.3, y0: 3.6, color: pick(rnd, ['#2f3236', '#5d6168', '#8a9097']), plain: true }); // the canopy over the way in
+  b.paved.push({ u: 0, v: front / 2, w: b.w - 2, d: front, noApron: true });
+  if (wingD > 10) b.paved.push({ u: 0, v: front + depth + wingD / 2, w: W - 34, d: wingD, color: '#b9b5ac', noApron: true }); // the court
+  const from = front + depth + Math.max(0, wingD) + 2;
+  if (b.d - from > 12) stallRows(b, -b.w / 2 + 1.5, b.w / 2 - 1.5, from, b.d - 1);
+  underground(b, Math.round((b.jobs || 300) * 0.4), 0, front + depth / 2);
 }

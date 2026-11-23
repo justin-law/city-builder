@@ -247,8 +247,8 @@ export function europeanBlock(b: Building, rnd: () => number, flavour: Flavour):
   if (form === 1 && flavour !== 'med' && flavour !== 'haussmann') { // (oriels: not where balconies run the front's length)
     const bays = W > 30 ? 3 : 2;
     for (let k = 0; k < bays; k++) add({ u: -W / 2 + (W * (k + 0.5)) / bays, v: front - 0.5, w: 3.2, d: 1.3, h: h - 4 - 1.6, y0: 4, color: wall, roof: 'flat' });
-  } else if (form === 1) for (const s of [-1, 1]) add(roofOf({ u: s * (W / 2 - 3.6), v: front + depth / 2, w: 7.2, d: depth + 0.3, h: h + 3.2, color: wall })); // (no shutters: within the block's triangles)
-  else if (form === 2) add({ u: (rnd() < 0.5 ? -1 : 1) * (W / 2 - 3), v: front + 3.5, w: 6, d: 6, h: h + 3, color: wall, roof: 'hip', rise: 4.5, roofColor: roof, ...(f.tiles ? { tiles: true as const } : {}) });
+  } else if (form === 1) for (const s of [-1, 1]) add(roofOf({ u: s * (W / 2 - 3.9), v: front + depth / 2, w: 7.2, d: depth + 0.3, h: h + f.rise + 0.9, color: wall })); // (clear of the main roof's top, and inside its ends: level or flush, they fought) // (no shutters: within the block's triangles)
+  else if (form === 2) add({ u: (rnd() < 0.5 ? -1 : 1) * (W / 2 - 3.3), v: front + 3.5, w: 6, d: 6, h: h + f.rise + 0.9, color: wall, roof: 'hip', rise: 4.5, roofColor: roof, ...(f.tiles ? { tiles: true as const } : {}) });
   add({ u: 0, v: front + depth + 0.3, w: 3.4, d: 0.6, h: 3, color: '#3d4a52', plain: true }); // the way through to the court
   underground(b, Math.round(b.households * 0.3), 0, b.d - 2);
 }
@@ -290,7 +290,7 @@ const MAKEOVERS: Record<string, Makeover> = {
   nordicRow: { walls: NORDIC_WALLS, roofs: NORDIC_ROOFS, roof: 'gable', rise: 3.4, entries: '#f2efe8', frontFence: ['#f2efe8', 1], dormers: 0.4 },
   nordicWalkup: { walls: NORDIC_RENDER, roofs: NORDIC_ROOFS, roof: 'mansard', rise: 2.8, onlyTall: true, lamell: 0.5 },
   nordicFront: { walls: NORDIC_RENDER, roofs: NORDIC_ROOFS, roof: 'mansard', rise: 2.8, onlyTall: true, fascia: ['#2f3238', '#3e5d47', '#8c2f2a', '#f2efe8', '#2a4d7a'] },
-  medRow: { walls: MED_WALLS, roofs: MED_ROOFS, roof: 'gable', rise: 1.4, tiles: true, shutters: MED_SHUTTERS, balconies: { share: 1, color: '#3a3d42' }, dormers: 0.25 },
+  medRow: { walls: MED_WALLS, roofs: MED_ROOFS, roof: 'gable', rise: 1.4, tiles: true, shutters: MED_SHUTTERS, balconies: { share: 1, color: '#3a3d42' } },
   medWalkup: { walls: MED_WALLS, roofs: MED_ROOFS, shutters: MED_SHUTTERS, balconies: { share: 0.55, every: true }, solar: 0.3, bays: 0.2 },
   medFront: { walls: MED_WALLS, roofs: MED_ROOFS, roof: 'hip', rise: 1.3, tiles: true, shutters: MED_SHUTTERS, onlyTall: true, awnings: ['#b8553a', '#2f5d7c', '#3f6b4a', '#e9e2d0', '#c98b2e'] },
   westernRow: { walls: WESTERN_WALLS, roofs: SLATE, roof: 'gable', rise: 3, shutters: WESTERN_SHUTTERS, frontFence: ['#2f3236', 1], dormers: 0.5 },
@@ -299,7 +299,7 @@ const MAKEOVERS: Record<string, Makeover> = {
   dutchRow: { walls: DUTCH_BRICK, roofs: RED_TILES, roof: 'gable', rise: 4.6, toStreet: true, stepped: true, frontFence: ['#3f6f2f', 0.9], bays: 0.35 },
   germanWalkup: { walls: GERMAN_RENDER, roofs: RED_TILES, roof: 'hip', rise: 3.4, tiles: true, timber: 0.3, balconies: { share: 0.45, every: true }, dormers: 0.3 },
   dutchFront: { walls: DUTCH_BRICK, roofs: RED_TILES, roof: 'gable', rise: 4.2, toStreet: true, stepped: true, onlyTall: true, fascia: ['#2f3236', '#1f4f7a', '#7a2a2a', '#f2efe8', '#3e5d47'] },
-  britishRow: { walls: BRITISH_BRICK, roofs: BRITISH_ROOFS, roof: 'gable', rise: 2.6, bays: 0.35 },
+  britishRow: { walls: BRITISH_BRICK, roofs: BRITISH_ROOFS, roof: 'gable', rise: 2.6 },
   britishWalkup: { walls: BRITISH_BRICK, roofs: BRITISH_ROOFS, roof: 'hip', rise: 2.6, onlyTall: true, balconies: { share: 0.35, every: true }, bays: 0.5 },
   britishFront: { walls: BRITISH_BRICK, roofs: BRITISH_ROOFS, roof: 'gable', rise: 2.6, onlyTall: true, fascia: ['#1f2f4f', '#2f4f3a', '#8c2f2a', '#1f2226', '#5a3a6a', '#efe9dc'] },
   japanRow: { walls: JAPAN_WALLS, roofs: JAPAN_ROOFS, roof: 'gable', rise: 1.6, tiles: true, entries: '#8a9097', frontFence: ['#a9a7a2', 1.2], dormers: 0.3 },
@@ -321,7 +321,7 @@ const MAKEOVERS: Record<string, Makeover> = {
   chinaTileRow: { walls: CHINA_TILE, roofs: [], flat: true, glass: CHINA_GLASS, tanks: 0.3, tankColor: '#c9ccd1', storeys: [3, 4], signs: 0.3, penthouse: 0.3 },
   chinaWalkup: { walls: CHINA_TILE, roofs: [], flat: true, glass: CHINA_GLASS, tanks: 0.3, tankColor: '#c9ccd1', storeys: [5, 7], penthouse: 0.3 },
   chinaFront: { walls: CHINA_TILE, roofs: [], flat: true, glass: CHINA_GLASS, signs: 0.7 },
-  shophouse: { walls: SEA_PAINT, roofs: ['#a8442f', '#b5513a'], roof: 'gable', rise: 1.6, tiles: true, shutters: ['#3f6b4a', '#2f5d7c', '#6b4a32'], dormers: 0.3 },
+  shophouse: { walls: SEA_PAINT, roofs: ['#a8442f', '#b5513a'], roof: 'gable', rise: 1.6, tiles: true, shutters: ['#3f6b4a', '#2f5d7c', '#6b4a32'] },
   tubeHouse: { walls: SEA_PAINT, roofs: [], flat: true, tanks: 0.4, tankColor: '#c9ccd1', signs: 0.3, penthouse: 0.4 },
   seaFront: { walls: SEA_PAINT, roofs: ['#a8442f', '#b5513a'], roof: 'gable', rise: 1.6, tiles: true, onlyTall: true, signs: 0.5 },
   ozRow: { walls: [...OZ_BRICK, ...OZ_WEATHERBOARD], roofs: OZ_IRON, roof: 'hip', rise: 2, bays: 0.3 },
@@ -403,8 +403,14 @@ function dressUp(b: Building, rnd: () => number, o: Makeover): void {
       Object.assign(k, { roof: 'gable', rise: 1.8, roofColor: lamellRoof }, lamellRoof === '#a8442f' || lamellRoof === '#94402f' ? { tiles: true } : {});
       b.blocks.push({ u: k.u + (k.w > 8 ? k.w * 0.2 : 0), v: face - 0.6, w: Math.min(3.2, k.w * 0.4), d: 1.2, h: k.h - 3.4, y0: 3, color: '#e9e6de', plain: true });
     }
-    // A bay window up the front, on the side away from the door's canopy (from just off the ground: so the balconies below keep clear of it, as of any bay).
-    if (bayWindows && k.h >= 5.5 && !k.taper && k.w >= 5) b.blocks.push({ u: k.u - (i % 2 ? 1 : -1) * k.w * 0.22, v: face - 0.4, w: Math.min(2.4, k.w * 0.36), d: 0.8, h: Math.min(k.h - 1, 5.9), y0: 0.05, color: k.color, roof: 'flat', windows: 'bands' }); // (bands: a bay is glass all round, and within the house's triangles)
+    // A bay window up the front, on a side of it with nothing there already: no door, no bay of the house's own, no canopy (from just off
+    // the ground: so the balconies below keep clear of it, as of any bay). (The audit of 23 November: one stood over the door.)
+    if (bayWindows && k.h >= 5.5 && !k.taper && k.w >= 5) {
+      const bw = Math.min(2.4, k.w * 0.36);
+      const clear = (u: number) => !b.blocks.some((x) => x !== k && Math.abs(x.u - u) < (x.w + bw) / 2 + 0.15 && x.v - x.d / 2 < face + 0.05 && x.v + x.d / 2 > face - 1.2 && (x.y0 ?? 0) < 5.9);
+      const bu = [k.u - (i % 2 ? 1 : -1) * k.w * 0.22, k.u + (i % 2 ? 1 : -1) * k.w * 0.22].find(clear);
+      if (bu !== undefined) b.blocks.push({ u: bu, v: face - 0.4, w: bw, d: 0.8, h: Math.min(k.h - 1, 5.9), y0: 0.05, color: k.color, roof: 'flat', windows: 'bands' }); // (bands: a bay is glass all round, and within the house's triangles)
+    }
     // A dormer in a roof pitched along the street, one a house (two cost a row a quarter more triangles): set into the slope (its sill a
     // little below the roof there, so it never stands proud of it at the back), a little gable of its own to the street.
     if (dormers && !k.taper && k.roof === 'gable' && !k.ridge && k.w >= 4 && k.d >= 6) {
@@ -1001,7 +1007,7 @@ export function linkHouse(b: Building, rnd: () => number): void {
   if (design === 0) {
     b.blocks.push({ u: 0, v: setback + d / 2, w, d, h: 6.4, color: wall, roof: 'gable', rise: 2.2, roofColor: roof, tiles: true });
     // (the party wall: its face just inside the house's own side, where in one plane with it the two would fight; it stands a little proud of the roof, its slope the roof's)
-    b.blocks.push({ u: w / 2 - 0.2, v: setback + d / 2, w: 0.3, d: d + 0.4, h: 6.4, color: '#e9e6de', roof: 'gable', rise: 2.55, roofColor: '#d9d6cf', plain: true });
+    b.blocks.push({ u: w / 2 - 0.2, v: setback + d / 2, w: 0.3, d: d + 0.4, h: 6.55, color: '#e9e6de', roof: 'gable', rise: 2.4, roofColor: '#d9d6cf', plain: true }); // (its eaves a little over the house's: level, the two fought)
     if (w >= 6) b.blocks.push({ u: side * (w / 2 - 2.1), v: setback - 0.9, w: 3.4, d: 2.4, h: 3.38, y0: 3.02, color: wall, roof: 'gable', ridge: 'v', rise: 1.5, roofColor: roof, tiles: true }); // the bay over the porch
   } else if (design === 1) {
     b.blocks.push({ u: 0, v: setback + d / 2, w, d, h: 7, color: wall, roof: 'flat' });
@@ -1014,7 +1020,8 @@ export function linkHouse(b: Building, rnd: () => number): void {
       b.blocks.push({ u: 0, v: setback - 1.15, w: w - 0.6, d: 0.08, h: 0.95, y0: y + 0.18, color: '#4a4d52', plain: true, detail: true }); // its rail
     }
   }
-  b.blocks.push({ u: 0, v: setback / 2 + 0.2, w: w - 0.2, d: setback - 0.6, h: 0.22, y0: 2.8, color: '#e2ded5', plain: true }); // the car porch's slab
+  b.blocks.push({ u: 0, v: setback / 2 + 0.2, w: w - 0.2, d: setback - 0.6, h: 0.22, y0: 2.8, color: '#e2ded5', plain: true }); // the car porch's slab,
+  for (const s of [-1, 1]) b.blocks.push({ u: s * (w / 2 - 0.35), v: 0.75, w: 0.3, d: 0.3, h: 2.8, color: '#e2ded5', plain: true }); // and its posts
   b.blocks.push({ u: 0, v: 0.25, w: b.w - 0.3, d: 0.15, h: 1.5, color: '#4a4d52', plain: true, detail: true }); // the grille fence and gate
   b.paved.push({ u: 0, v: setback / 2, w: b.w - 0.4, d: setback, color: YARD_CONCRETE });
   b.spaces.push(localSpace(b, 0, setback / 2, 1));

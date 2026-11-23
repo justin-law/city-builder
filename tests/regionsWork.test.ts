@@ -63,4 +63,35 @@ describe('shops and jobs in every region (the variety check, 22 November)', () =
       for (const kind of KINDS) expect(mean(many(kind).map(tris)), `${r.key} ${kind}`).toBeLessThan(shared[kind] * 1.2);
     }
   });
+
+  it('signs carry regional names, not the American ones; North America keeps its own (the real-places audit, 23 November)', () => {
+    const american = /PARADIGM|SYNERGY|LEVERAGE|SHALE|GULP GAS|MEGAMART|COSTLO|CUBICLE/i;
+    for (const r of REGIONS) {
+      forceRegion(r.key);
+      const signs = (['office', 'gas', 'megamart', 'warehouse', 'shops'] as BuildingKind[]).flatMap((k) => many(k, 20)).flatMap((b) => (b.sign ? [b.sign.text] : []));
+      expect(signs.length, r.key).toBeGreaterThan(20);
+      if (AMERICA.has(r.key)) expect(signs.some((t) => american.test(t)), r.key).toBe(true);
+      else expect(signs.filter((t) => american.test(t)), r.key).toEqual([]);
+    }
+  });
+
+  it('offices outside North America are as often built to the street as set back behind a car park', () => {
+    for (const r of ['japanKorea', 'westernEurope', 'mena', 'oceania'] as const) {
+      forceRegion(r);
+      const offices = many('office'), street = offices.filter((b) => styleKey(b) === 'streetOffice');
+      expect(street.length / offices.length, r).toBeGreaterThan(0.3);
+      for (const b of street) expect(Math.min(...b.blocks.filter((k) => !k.plain && k.h > 3).map((k) => k.v - k.d / 2)), r).toBeLessThan(3); // (its front at the pavement)
+    }
+    forceRegion('nordic');
+    for (const b of many('office').concat(many('tower'))) expect(b.blocks.some((k) => !k.plain && k.color === '#a8352c'), 'no Falu red offices').toBe(false);
+  });
+
+  it('the audit fixes hold: no bay over a British door, a link house porch on posts', () => {
+    forceRegion('britishIsles');
+    for (const b of many('rowhouse')) for (const bay of b.blocks.filter((k) => k.y0 === 0.05)) {
+      expect(b.blocks.some((d) => d.plain && d.h === 2.1 && Math.abs(d.u - bay.u) < (bay.w + d.w) / 2)).toBe(false);
+    }
+    forceRegion('southeastAsia');
+    for (const b of many('house').filter((x) => styleKey(x) === 'linkHouse')) expect(b.blocks.filter((k) => k.plain && k.w === 0.3 && k.h === 2.8).length).toBe(2);
+  });
 });

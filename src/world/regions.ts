@@ -296,6 +296,9 @@ STYLES.push(
   { id: 185, kind: 'shops', key: 'souk', regions: { mena: 0.6, southAsia: 0.3 } },
   { id: 186, kind: 'smalloffice', key: 'pencilOffices', regions: { japanKorea: 0.5, china: 0.3, southeastAsia: 0.25 } },
 );
+// Offices built to the street (the real-places audit, 23 November): beside the shared campus, in every region outside North America; most
+// often where cities are densest (layouts/regionalWork.ts streetOffice).
+STYLES.push({ id: 187, kind: 'office', key: 'streetOffice', regions: Object.fromEntries(WORK_REGIONS.map((r) => [r, ['japanKorea', 'china', 'westernEurope', 'centralEurope', 'mediterranean', 'easternEurope', 'southeastAsia', 'mena', 'southAsia'].includes(r) ? 1.5 : 1])) });
 
 /** Out past the inner ring, where a town gives way to villages and fields. */
 const outskirts = (b: Building): boolean => Math.hypot(b.ox + b.vx * b.d / 2 - DOWNTOWN.x, b.oy + b.vy * b.d / 2 - DOWNTOWN.y) > RINGS.inner;

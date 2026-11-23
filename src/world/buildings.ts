@@ -16,10 +16,11 @@ import { nuclearLayout, sewageplantLayout, wasteparkLayout, watertreatmentLayout
 import { factoryLayout, landfillLayout, officeLayout, powerLayout, warehouseLayout, waterworksLayout } from './layouts/workplaces';
 import { applyCapacity, averageOf, capacityMeasure, floorArea, sizedLot, sizeOf, TOWER_CAP, type SizeId, type Standard } from './sizes';
 import { clipToWedge, FLATIRON_KINDS, flatironLayout, type Taper, type Wedge } from './wedge';
-import { keepsGlobal, pickStyle, styleKey, worldRegion } from './regions';
+import { keepsGlobal, pickStyle, regionById, styleKey, worldRegion } from './regions';
 import { neCourt, neHouse } from './layouts/northeast';
 import { seaCondo, seaCorridor, seaShopFlats, seaTower } from './layouts/seAsia';
 import { regionalWork, workStyle } from './layouts/regionalWork';
+import { regionalSign } from './layouts/regionalNames';
 import { apartmentSlab, britishSemi, britishTerrace, europeanBlock, germanHouse, japanHouse, medHouse, nordicHouse, africaHouse, AFRICA_WALLS, chinaHouse, chinaTowers, easternHouse, panelBlock, OZ_WEATHERBOARD, queenslander, redBungalow, SEA_PAINT, stiltHouse, linkHouse, concreteBlock, courtyardHouse, SOUTH_ASIA_PAINT, southAsiaHouse, gardenCourt, LATAM_FLATS, latinHouse, MENA_WALLS, puebloHouse, ranchHouse, regionalize, sunStrip, westernHouse, whiteCube } from './layouts/regional';
 export { bayLength, landfillDocks } from './layouts/civic';
 export { terminalDocks } from './layouts/outskirts';
@@ -1979,6 +1980,7 @@ function layOut(b: Building, kind: BuildingKind, seed: number, variant?: SizeId)
   if (style !== undefined) b.style = style;
   KINDS[kind].layout(b, rnd, seed);
   if (b.style !== undefined) { const sk = styleKey(b); if (workStyle(sk)) regionalWork(b, rnd, sk!); } // (a region's shops and jobs: layouts/regionalWork.ts)
+  if (b.sign && !keepsGlobal()) regionalSign(b, regionById(worldRegion().id)?.key); // (its sign in the region's names: layouts/regionalNames.ts)
   if (variant) applyCapacity(b, standardFor(kind));
   return rnd;
 }
