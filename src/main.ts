@@ -10,6 +10,7 @@ import './aqua.css';
 import * as THREE from 'three';
 import { Tools } from './input/tools';
 import { buildingChunk, buildingParts, buildSigns } from './render/buildingMesh';
+import { guarded, warnOnce } from './render/renderGuard';
 import { ChunkLayer } from './render/chunks';
 import { Demolitions } from './render/demolition';
 import { Constructions } from './render/construction';
@@ -926,7 +927,7 @@ function settleScenery(): void {
   if (!sceneryDue || panning(1000) || tools.pressed()) return;
   if (!settling.length) settling = settleSteps();
   const step = settling.shift()!;
-  step();
+  guarded(`settle ${step.name}`, `a scenery step (${step.name || 'unnamed'})`, step, undefined); // (one that throws is passed over, not tried again every frame)
   view.invalidate();
   if (!settling.length) sceneryDue = false;
 }
@@ -1558,9 +1559,17 @@ function slowFrameMs(): number {
 }
 const sunAt = new THREE.Vector3();
 let carsAt = 0;
+/**
+ * The frame loop: whatever throws in a frame is logged (once for each kind of failure) and the next frame comes all the same, so one bad
+ * thing can't stop the view (Easthollow, 23 November: a throw in the rooftop signs ended the loop, and the map stood still).
+ */
 function frame(now: number) {
+  try { frameBody(now); } catch (e) { warnOnce(`frame ${e instanceof Error ? e.message : String(e)}`, 'part of a frame', e); last = now; }
+  requestAnimationFrame(frame);
+}
+function frameBody(now: number) {
   // (the globe covers the screen: nothing of the city is worked out or drawn until it has gone)
-  if (globe?.covering) { last = now; requestAnimationFrame(frame); return; }
+  if (globe?.covering) { last = now; return; }
   const t0 = performance.now();
   if (terrainDue) {
     terrainDue = false;
@@ -1672,7 +1681,6 @@ function frame(now: number) {
     drawReach();
     minimap.draw();
   }
-  requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
 

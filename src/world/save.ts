@@ -136,6 +136,19 @@ export function fromSave(d: SaveData, w: World): void {
   w.economy.load(d.economy);
   w.growth.load(d.growth);
   if (d.career) { w.career = new Career(d.career.start); w.career.load(d.career); }
+  const hollow = dropHollowBuildings(w);
+  if (hollow.length) console.warn(`Dropped ${hollow.length} building(s) with no walls: ${hollow.join(', ')}`);
+}
+
+/**
+ * Take out buildings with nothing of them left to draw (no blocks at all: every kind lays out some), as a wedge lot too tight for
+ * them left a hand-placed police station at Easthollow (23 November), which froze the map. Taken out as though they had never been
+ * built (not bulldozed: nobody grieves for them). Returns what was dropped, named for the log.
+ */
+export function dropHollowBuildings(w: Pick<World, 'buildings'>): string[] {
+  const out: string[] = [];
+  for (const b of [...w.buildings.values()]) if (!b.blocks?.length) { w.buildings.delete(b.id); out.push(`${b.kind} ${b.id} at ${Math.round(b.ox)}, ${Math.round(b.oy)}`); }
+  return out;
 }
 
 // ------------------------------------------------------------------ what a save is called

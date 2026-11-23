@@ -11,6 +11,7 @@ import { sizeOf } from '../world/sizes';
 import { CAR_STYLES, parkedCarTris, type VTri } from './vehicle';
 import { drawLotGround, groundEra, pavedColour } from './lotGround';
 import { chimneyBoxes } from './chimneys';
+import { guarded, nameOf } from './renderGuard';
 
 const LOT = '#555a66', LINE = '#f2efe6';
 
@@ -38,9 +39,9 @@ export function buildingParts(buildings: Iterable<Building>, skip?: ReadonlySet<
   for (const [k, c] of per) {
     out.set(k, {
       sig: c.sig,
-      build: () => [joinChunks(c.list.map((b) => { let ch = cache.get(b.id); if (!ch) { ch = buildOne(b); cache.set(b.id, ch); cachedAt.set(b.id, spot(b)); } return ch; }))],
+      build: () => [joinChunks(c.list.map((b) => { let ch = cache.get(b.id); if (!ch) { ch = safeOne(b); cache.set(b.id, ch); cachedAt.set(b.id, spot(b)); } return ch; }))],
       forget: () => { for (const b of c.list) { cache.delete(b.id); cachedAt.delete(b.id); } }, // (out of a phone's range: see ChunkLayer.frame)
-      lod: (level) => { const m = new MeshBuilder(); for (const b of c.list) plainOne(m, themed(b), level); return m.build(); },
+      lod: (level) => { const m = new MeshBuilder(); for (const b of c.list) guarded(`plain ${b.id}`, `the far mesh of ${nameOf(b)}`, () => plainOne(m, themed(b), level), undefined); return m.build(); },
     });
   }
   return out;
@@ -57,8 +58,11 @@ const spot = (b: Building) => `${b.kind} ${b.ox} ${b.oy} ${b.w} ${b.d} ${b.size 
  */
 export function buildingChunk(b: Building): Chunk {
   const ch = cache.get(b.id);
-  return ch && cachedAt.get(b.id) === spot(b) ? ch : buildOne(b);
+  return ch && cachedAt.get(b.id) === spot(b) ? ch : safeOne(b);
 }
+/** buildOne, or nothing for a building whose mesh throws (logged once: one bad building mustn't stop its chunk, or the frame, drawing). */
+const safeOne = (b: Building): Chunk => guarded(`mesh ${b.id}`, `the mesh of ${nameOf(b)}`, () => buildOne(b), EMPTY);
+const EMPTY: Chunk = new MeshBuilder().take();
 
 const PLAZA_EDGE = '#a9a091', PLANTER = '#8f8577', BENCH = '#6b4a2e';
 const URBAN = new Set(['tower', 'apartments', 'shops']);
@@ -583,21 +587,23 @@ export function buildSigns(buildings: Iterable<Building>): THREE.Group {
     o.updateMatrix();
     list.push(new THREE.PlaneGeometry(w, h).applyMatrix4(o.matrix));
   };
-  for (const b of buildings) {
-    if (!b.sign || !b.blocks.length) continue; // (nothing to hang it on: a wedge lot that cut the whole building away, as placed before that was refused)
+  // (each building on its own: one that throws is logged and left without its sign, and the rest still get theirs: see renderGuard.ts)
+  for (const b of buildings) if (b.sign) guarded(`sign ${b.id}`, `the sign of ${nameOf(b)}`, () => signOf(b, b.sign!), undefined);
+  function signOf(b: Building, s: NonNullable<Building['sign']>): void {
+    if (!b.blocks.length) return; // (nothing to hang it on: a wedge lot that cut the whole building away, as placed before that was refused)
     const solid = b.blocks.filter((k) => k.h >= 2 && !k.plain);
     const main = (solid.length ? solid : b.blocks).reduce((a, k) => (k.w * k.d > a.w * a.d ? k : a));
-    const key = b.sign.text + b.sign.bg + b.sign.fg;
-    if (!signMaterials.has(key)) signMaterials.set(key, new THREE.MeshBasicMaterial({ map: signTexture(b.sign.text, b.sign.bg, b.sign.fg) }));
+    const key = s.text + s.bg + s.fg;
+    if (!signMaterials.has(key)) signMaterials.set(key, new THREE.MeshBasicMaterial({ map: signTexture(s.text, s.bg, s.fg) }));
     const list = faces.get(key) ?? faces.set(key, []).get(key)!;
     // A row of shops under one name: the name on its board across the fronts (see storefrontLayout), not over one of the shops.
     const board = b.kind === 'storefront' ? b.blocks.find((k) => k.plain && k.d === 0.6 && k.h === 2.2 && k.y0 === 4.6) : undefined;
     if (board) {
-      const w = Math.min(board.w - 1, (board.h - 0.4) * 4, b.sign.text.length * 4.2), q = localPoint(b, board.u, board.v - board.d / 2 - 0.04);
+      const w = Math.min(board.w - 1, (board.h - 0.4) * 4, s.text.length * 4.2), q = localPoint(b, board.u, board.v - board.d / 2 - 0.04);
       sign(list, w, w / 4, q.x, board.y0! + board.h / 2, -q.y, q.x - b.vx * 10, -(q.y - b.vy * 10));
-      continue;
+      return;
     }
-    const w = Math.min(main.w * 0.7, b.sign.text.length * 4.2, b.kind === 'warehouse' || b.kind === 'factory' ? 34 : Infinity); // sheds are long; their signs needn't be
+    const w = Math.min(main.w * 0.7, s.text.length * 4.2, b.kind === 'warehouse' || b.kind === 'factory' ? 34 : Infinity); // sheds are long; their signs needn't be
     const h = w / 4;
     const p = localPoint(b, main.u, main.v - main.d / 2 - 0.3);
     sign(list, w, h, p.x, main.h + h / 2 + 0.5, -p.y, p.x - b.vx * 10, -(p.y - b.vy * 10));
