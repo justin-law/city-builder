@@ -55,6 +55,11 @@ const YARD_CONCRETE = '#b9b5ac', YARD_GRAVEL = '#a8a49b';
 /** Bare earth: red laterite in most of Sub-Saharan Africa, sand and dust in the Middle East (the real-places check: no lawns there). */
 export const RED_EARTH = '#a8653f', SAND_EARTH = '#cdb48a', DUST_EARTH = '#b49d7e';
 
+/** Bare earth inside a fenced back garden (backGarden) from `back`: just what the fence holds, no further (render/lotGround.ts yardEarth). */
+function fencedEarth(b: Building, back: number): void {
+  if (b.d - 0.3 - back >= 4) b.paved.push({ u: 0, v: (back + b.d - 0.3) / 2, w: b.w - 0.3, d: b.d - 0.3 - back, color: RED_EARTH, noApron: true });
+}
+
 /** A fenced back garden, as the suburban house has (a wood fence round three sides, behind the house). */
 function backGarden(b: Building, back: number, color = FENCE): void {
   const yard = b.d - back - 0.3;
@@ -1083,6 +1088,7 @@ export function africaHouse(b: Building, rnd: () => number): void {
   b.spaces.push(localSpace(b, gate * (b.w / 2 - 1.9), setback / 2 + 0.3, 1));
   backGarden(b, setback + d, '#b9ab94');
   if (tight) { b.paved.push({ u: -gate * 1.9, v: setback / 2, w: b.w - 4.2, d: setback, color: RED_EARTH, noApron: true }); yardPaved(b, setback + d, RED_EARTH); if (rnd() < 0.3) b.trees = [{ u: 0, v: Math.min(b.d - 2, setback + d + 2.5), s: 0.9 }]; return; }
+  fencedEarth(b, setback + d);
   b.trees = [{ u: -u * 3, v: Math.min(b.d - 3, setback + d + 5), s: 1, ...(rnd() < 0.3 ? { palm: true as const } : {}) }];
 }
 
@@ -1135,6 +1141,7 @@ function africaDuplex(b: Building, rnd: () => number): void {
   b.spaces.push(localSpace(b, gate * (b.w / 2 - 1.9), setback / 2 + 0.3, 1));
   if (tight) { b.paved.push({ u: -gate * 1.9, v: setback / 2, w: b.w - 4.2, d: setback, color: RED_EARTH, noApron: true }); yardPaved(b, setback + d, RED_EARTH); return; }
   backGarden(b, setback + d, '#b9ab94');
+  fencedEarth(b, setback + d);
 }
 
 /**

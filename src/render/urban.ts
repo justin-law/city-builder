@@ -184,9 +184,8 @@ export function buildUrbanGround(g: UrbanGround): THREE.BufferGeometry {
     if (!kind || !materialOf(kind)) continue; // (gardens are the grass, except where they are bare earth: see yardEarth)
     strip(b, kind);
   }
-  // (and where gardens are bare earth, behind the homes too, as far as the block's garden reaches)
-  // (a house's own yard reaches a cell or so past its lot: look a little further back)
-  if (materialOf('garden')) for (const b of g.lots(true)) for (let s = STEP; s <= URBAN_CELL + STEP; s += STEP) if (kindAt(b.ox + b.vx * (b.d + s), b.oy + b.vy * (b.d + s)) === 'garden') { strip(b, 'garden', s, (b as { back?: number }).back ?? BACK); break; }
+  // (nothing behind a house, even where gardens are bare earth: its yard is its own, inside its fence or wall, drawn with the house
+  // (layouts/regional.ts); a strip past it ran on beyond the back fence)
   function strip(b: { ox: number; oy: number; ux: number; uy: number; vx: number; vy: number; w: number; d: number }, kind: UrbanKind, from = STEP, reachBack = BACK): void {
     const at = (u: number, v: number) => [b.ox + b.ux * u + b.vx * v, y, -(b.oy + b.uy * u + b.vy * v)];
     const probe = (v: number) => kindAt(b.ox + b.vx * v, b.oy + b.vy * v);
