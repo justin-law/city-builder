@@ -18,7 +18,7 @@ const LINK = '#8c5a3c', RAIL = '#e8e2d2';
 const ASPHALT = '#4a4e5c', HIGHWAY = '#424655', WHITE = '#f4f2ea', YELLOW = '#f0dc3a', SIDEWALK = '#d6d0c2', CONCRETE = '#b8b2a6';
 const LIFT = 0.06;
 
-type Sample = { x: number; y: number; h: number; tx: number; ty: number };
+export type Sample = { x: number; y: number; h: number; tx: number; ty: number };
 
 /** Point offset `o` metres to the right of the centreline sample, at height dy above the road. */
 const at = (p: Sample, o: number, dy = 0) => [p.x + p.ty * o, p.h + LIFT + dy, -(p.y - p.tx * o)];
@@ -191,6 +191,26 @@ function ringWalk(idx: ReturnType<typeof indexNet>, s: RSeg): [number, number, n
     }
   });
   return any ? out : null;
+}
+
+/**
+ * The stretches of pts at or above height `floor` (a tunnel's samples out in the open, in its cuttings), each cut exactly where
+ * it crosses that height. Kept apart: a strip drawn through them all would bridge the bore from one cutting to the other.
+ */
+export function openRuns(pts: Sample[], floor: number): Sample[][] {
+  const out: Sample[][] = [];
+  let run: Sample[] = [];
+  const cross = (a: Sample, b: Sample): Sample => { const f = (floor - a.h) / (b.h - a.h); return { ...a, x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f, h: floor }; };
+  for (let i = 0; i < pts.length; i++) {
+    const p = pts[i], up = p.h >= floor, prev = pts[i - 1];
+    if (prev && up !== prev.h >= floor) {
+      const c = cross(prev, p);
+      if (up) run = [c]; else { run.push(c); if (run.length > 1) out.push(run); run = []; }
+    }
+    if (up) run.push(p);
+  }
+  if (run.length > 1) out.push(run);
+  return out;
 }
 
 /** pts cut back d0 metres from its start and d1 from its end (exactly, between samples). */
@@ -432,13 +452,17 @@ function buildSegment(s: NetSnapshot['segs'][number], sh: ReturnType<typeof segS
 
   // Stroads get a raised, planted median with trees, opening up near junctions for turn lanes.
   if (s.type === 'stroad' && !s.oneWay && pts.length > 20 && !pts.some((p) => p.h > 1)) {
+    // (in a tunnel, only out in the open: the median stops at the portal, and its trees stand on it, down in the cutting)
     const med = t.median / 2, mid = pts.slice(8, pts.length - 8);
-    ribbon(m, mid, -med + 0.2, med - 0.2, CURB, 0.18);
-    ribbon(m, mid, -med + 0.5, med - 0.5, MEDIAN, 0.22);
+    for (const run of openRuns(mid, s.tunnel ? -PORTAL_H + 0.3 : -Infinity)) {
+      ribbon(m, run, -med + 0.2, med - 0.2, CURB, 0.18);
+      ribbon(m, run, -med + 0.5, med - 0.5, MEDIAN, 0.22);
+    }
     for (let i = 4; i < mid.length - 4; i += 5) {
       const p = mid[i];
-      m.box(p.x, p.y, 0.4, 0.4, 0.2, 2.2, 1, 0, '#6b4a2e');
-      crown(m, p.x, p.y, 4.2, 2.1 + ((i * 7) % 5) * 0.12, i % 3 ? '#3f8a2e' : '#4f9a36');
+      if (s.tunnel && p.h < -PORTAL_H + 3) continue; // (not in the bore, nor brushing the headwall)
+      m.box(p.x, p.y, 0.4, 0.4, p.h + 0.2, 2.2, 1, 0, '#6b4a2e');
+      crown(m, p.x, p.y, p.h + 4.2, 2.1 + ((i * 7) % 5) * 0.12, i % 3 ? '#3f8a2e' : '#4f9a36');
     }
   }
 
@@ -451,9 +475,10 @@ function buildSegment(s: NetSnapshot['segs'][number], sh: ReturnType<typeof segS
     const wr = insideTrim ? insideTrim(walkR, hw) : walkR, wl = insideTrim ? insideTrim(walkL, -hw) : walkL; // trimmed at the road edge: sidewalks may overlap each other, never the road
     // (and stop for a ramp's mouth on their side)
     const open = (pts: Sample[], side: 1 | -1) => (ctx?.mouths ? pts.filter((p) => ctx.mouths!.every((g) => g.side !== side || Math.hypot(p.x - g.x, p.y - g.y) > g.r)) : pts);
-    const wr2 = open(wr, 1), wl2 = open(wl, -1);
-    if (wr2.length > 1) ribbon(m, wr2, hw, hw + 1.8, SIDEWALK, 0.12);
-    if (wl2.length > 1) ribbon(m, wl2, -hw - 1.8, -hw, SIDEWALK, 0.12);
+    // (and a tunnel's stop where its cutting begins: the walls stand at the road's edge, and there is no walking in the bore)
+    const daylight = (q: Sample[]) => (s.tunnel ? openRuns(q, -0.05) : [q]);
+    for (const run of daylight(open(wr, 1))) if (run.length > 1) ribbon(m, run, hw, hw + 1.8, SIDEWALK, 0.12);
+    for (const run of daylight(open(wl, -1))) if (run.length > 1) ribbon(m, run, -hw - 1.8, -hw, SIDEWALK, 0.12);
   }
   // Viaduct: deck sides, underside and pillars where the road is in the air (bridges draw their own supports).
   // (a link between decks runs inside its stacked road: no sides or supports of its own)

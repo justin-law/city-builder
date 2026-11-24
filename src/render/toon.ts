@@ -254,7 +254,16 @@ export function holeMaterial(): THREE.ShaderMaterial {
     depthWrite: true,
     side: THREE.DoubleSide,
   });
+  // With a reversed depth buffer three.js flips every depth function, and its table sends Always to Never: the
+  // cuttings were never drawn at all (since Street View's reversed depth, 11-17), and the grass covered them.
+  // Never is what it flips to Always.
+  m.onBeforeRender = (renderer) => { m.depthFunc = holeDepthFunc(renderer.capabilities.reversedDepthBuffer); };
   return m;
+}
+
+/** The depth function that passes everywhere, as three.js must be told it (reversed: it flips Never to Always). */
+export function holeDepthFunc(reversed: boolean): THREE.DepthModes {
+  return reversed ? THREE.NeverDepth : THREE.AlwaysDepth;
 }
 
 const GRASS_BASE = new THREE.Vector3(0.47, 0.67, 0.34), GRASS_WARM = new THREE.Vector3(0.06, 0.02, -0.02), GRASS_COOL = new THREE.Vector3(-0.04, -0.03, -0.01), GRASS_MOTTLE_K = 0.45;
