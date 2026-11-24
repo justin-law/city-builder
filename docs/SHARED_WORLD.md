@@ -115,6 +115,12 @@ place card when you tap something: what it is, who built it and when, the last e
 Everything is in **City Hall** (`/cityhall?key=...`). It is locked: with `ADMIN_KEY` set in the server's
 environment it needs the key; without one it opens only on the server's own machine, never through a host's proxy.
 **Set ADMIN_KEY on Railway** (Variables), then open `https://<server>/cityhall?key=<it>`.
+Its pages (2026-11-24): **Overview** (who is online and where, cities awake, open reports, memory and disk), **Cities**
+(each one's state, players and tick; tap one to open it: a sleeping city wakes only on Wake and open), **People** (every
+account and guest across all cities, filtered by online, guests, groups or banned, with Kick, Give to account, Reset
+password, Take out of group, Ban and Delete), **Friend groups**, **Towns & metros** (named places with their counts,
+merges and pending offers, and the metros with whom they are kept for), **Moderation** (reports and photos from every
+city awake, and the bans) and **Health & log**. Nothing but a city's own page wakes a city.
 
 - **Action log:** every accepted edit (who, what, where, when) in `DATA_DIR/actions.log`, the last week in memory.
 - **Reports** (`DATA_DIR/moderation.json`): from the Report button and from the automatic drawing check. Each lists

@@ -2,199 +2,526 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>City Hall · One More Lane</title>
 <style>
-  :root { --ink: #2f3a4c; --muted: #7d8696; --card: #fbf8f1; --edge: #e4dccb; --green: #55a049; --brick: #b9483a; }
+  :root {
+    --ink: #2b3546; --muted: #778091; --bg: #e8edf1; --card: #fbf8f1; --edge: #e4dccb; --line: #eee7d8;
+    --green: #4f9a43; --green-soft: #e3f0df; --brick: #b9483a; --brick-soft: #f6e1dd; --amber: #b07a12; --amber-soft: #f7ecd2;
+    --blue: #3a6ea5; --blue-soft: #e0eaf5; --side: #2b3546; --side-ink: #d7dde6;
+  }
   * { box-sizing: border-box; }
-  body { margin: 0; padding: 18px; background: #e9eef2; color: var(--ink); font: 14px/1.45 system-ui, 'Segoe UI', sans-serif; }
-  h1 { margin: 0 0 4px; font-size: 22px; }
-  h2 { margin: 0 0 8px; font-size: 15px; }
-  p.sub { margin: 0 0 14px; color: var(--muted); }
-  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(330px, 1fr)); gap: 12px; align-items: start; }
-  section { background: var(--card); border-radius: 12px; padding: 14px; box-shadow: 0 1px 0 var(--edge); overflow-x: auto; }
-  section.wide { grid-column: 1 / -1; }
+  html, body { margin: 0; }
+  body { background: var(--bg); color: var(--ink); font: 14px/1.45 system-ui, 'Segoe UI', sans-serif; }
+  a { color: var(--blue); }
+  h1, h2, h3 { margin: 0; }
+  h2 { font-size: 20px; }
+  h3 { font-size: 14px; margin-bottom: 8px; display: flex; align-items: center; gap: 8px; }
+  small, .muted { color: var(--muted); }
+
+  /* the frame: a side bar on a wide screen, a strip of tabs along the top on a phone */
+  .app { display: grid; grid-template-columns: 220px 1fr; min-height: 100vh; }
+  nav.side { background: var(--side); color: var(--side-ink); padding: 18px 12px; position: sticky; top: 0; height: 100vh; display: flex; flex-direction: column; gap: 2px; }
+  nav.side .brand { font-weight: 700; font-size: 18px; color: #fff; padding: 0 10px 2px; }
+  nav.side .brand-sub { font-size: 12px; color: #9aa5b5; padding: 0 10px 14px; }
+  nav.side a { color: inherit; text-decoration: none; padding: 8px 10px; border-radius: 8px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  nav.side a:hover { background: rgba(255,255,255,.07); }
+  nav.side a.on { background: rgba(255,255,255,.14); color: #fff; font-weight: 600; }
+  nav.side .foot { margin-top: auto; font-size: 12px; padding: 10px; color: #9aa5b5; }
+  nav.side .foot a { display: inline; padding: 0; color: #cfe0f5; }
+  .badge { display: inline-block; min-width: 20px; padding: 0 6px; border-radius: 10px; background: var(--brick); color: #fff; font-size: 12px; text-align: center; font-weight: 600; line-height: 18px; }
+  .badge.zero { display: none; }
+  main { padding: 22px 26px 60px; min-width: 0; }
+  .top { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; margin-bottom: 16px; flex-wrap: wrap; }
+  .top .crumbs { font-size: 13px; color: var(--muted); margin-bottom: 2px; }
+  .top .crumbs a { color: var(--muted); }
+  .top p { margin: 4px 0 0; color: var(--muted); max-width: 70ch; }
+  .live { font-size: 12px; color: var(--muted); white-space: nowrap; }
+
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 14px; align-items: start; }
+  .wide { grid-column: 1 / -1; }
+  section.card { background: var(--card); border-radius: 12px; padding: 14px 16px; box-shadow: 0 1px 0 var(--edge); min-width: 0; }
+  .tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-bottom: 14px; }
+  .tile { background: var(--card); border-radius: 12px; padding: 12px 14px; box-shadow: 0 1px 0 var(--edge); text-decoration: none; color: inherit; display: block; }
+  a.tile:hover { box-shadow: 0 0 0 2px var(--edge); }
+  .tile .k { font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); font-weight: 600; }
+  .tile .v { font-size: 24px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.2; margin-top: 2px; }
+  .tile .s { font-size: 12px; color: var(--muted); }
+  .tile.warn .v { color: var(--brick); }
+
+  .scroll { overflow-x: auto; }
   table { border-collapse: collapse; width: 100%; font-size: 13px; }
-  th, td { text-align: left; padding: 4px 8px 4px 0; border-bottom: 1px solid var(--edge); white-space: nowrap; vertical-align: top; }
-  th { color: var(--muted); font-weight: 600; font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; }
-  td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; }
-  button { font: inherit; font-size: 12px; border: 1px solid var(--edge); background: #fff; border-radius: 7px; padding: 3px 8px; cursor: pointer; color: inherit; }
-  button:hover { border-color: var(--green); }
-  button.danger:hover { border-color: var(--brick); color: var(--brick); }
-  .kv { display: grid; grid-template-columns: auto 1fr; gap: 2px 14px; }
+  th, td { text-align: left; padding: 7px 10px 7px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+  tr:last-child td { border-bottom: 0; }
+  th { color: var(--muted); font-weight: 600; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; white-space: nowrap; }
+  td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  tr.link { cursor: pointer; }
+  tr.link:hover td { background: #f4efe3; }
+  .id { font: 11px ui-monospace, Consolas, monospace; color: var(--muted); }
+  .kv { display: grid; grid-template-columns: auto 1fr; gap: 4px 16px; }
   .kv span { color: var(--muted); }
-  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #c9c3b5; margin-right: 6px; }
+  .kv b { font-weight: 600; font-variant-numeric: tabular-nums; }
+
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #c9c3b5; margin-right: 6px; vertical-align: 1px; }
   .dot.on { background: var(--green); }
-  pre { margin: 0; font: 12px/1.4 ui-monospace, Consolas, monospace; white-space: pre-wrap; word-break: break-word; max-height: 340px; overflow: auto; }
-  #note { position: fixed; right: 16px; bottom: 16px; max-width: 520px; background: var(--ink); color: #fff; padding: 10px 14px; border-radius: 10px; display: none; white-space: pre-wrap; user-select: all; }
+  .chip { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 12px; font-weight: 600; background: #ece6d8; color: var(--muted); white-space: nowrap; }
+  .chip.ready, .chip.ok { background: var(--green-soft); color: var(--green); }
+  .chip.loading, .chip.sleeping, .chip.warn { background: var(--amber-soft); color: var(--amber); }
+  .chip.down, .chip.bad { background: var(--brick-soft); color: var(--brick); }
+  .chip.info { background: var(--blue-soft); color: var(--blue); }
+
+  button, .btn { font: inherit; font-size: 13px; border: 1px solid var(--edge); background: #fff; border-radius: 8px; padding: 5px 10px; cursor: pointer; color: inherit; white-space: nowrap; text-decoration: none; display: inline-block; }
+  button:hover, .btn:hover { border-color: var(--green); }
+  button.primary { background: var(--ink); color: #fff; border-color: var(--ink); }
+  button.danger { color: var(--brick); }
+  button.danger:hover { border-color: var(--brick); }
+  button.danger.solid { background: var(--brick); color: #fff; border-color: var(--brick); }
   .acts { display: flex; gap: 6px; flex-wrap: wrap; }
-  .acts .tier { display: inline-flex; gap: 3px; } .acts select { font: inherit; }
-  small { color: var(--muted); }
-  .report { border-top: 1px solid var(--edge); padding: 10px 0; }
+  .tools { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; }
+  input[type=search], input[type=text], select { font: inherit; padding: 6px 10px; border: 1px solid var(--edge); border-radius: 8px; background: #fff; color: inherit; }
+  input[type=search] { min-width: 220px; flex: 1 1 220px; max-width: 360px; }
+  .seg { display: inline-flex; background: #fff; border: 1px solid var(--edge); border-radius: 9px; padding: 2px; flex-wrap: wrap; }
+  .seg button { border: 0; padding: 4px 10px; border-radius: 7px; background: transparent; }
+  .seg button.on { background: var(--ink); color: #fff; }
+  .seg button.on small { color: #c9d1dc; }
+  details > summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+  .empty { color: var(--muted); padding: 6px 0; }
+  .help { color: var(--muted); font-size: 12px; margin: 10px 0 0; }
+  .banner { background: var(--amber-soft); color: #6d4c0d; border-radius: 10px; padding: 10px 14px; margin-bottom: 14px; display: flex; gap: 12px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+  .banner.bad { background: var(--brick-soft); color: #7a2a20; }
+  .bar { height: 8px; border-radius: 4px; background: #ece6d8; overflow: hidden; margin-top: 10px; }
+  .bar i { display: block; height: 100%; background: var(--green); }
+  .bar i.hot { background: var(--brick); }
+  pre { margin: 0; font: 12px/1.45 ui-monospace, Consolas, monospace; white-space: pre-wrap; word-break: break-word; max-height: 420px; overflow: auto; }
+
+  .report { border-top: 1px solid var(--line); padding: 12px 0; }
   .report:first-child { border-top: 0; padding-top: 0; }
-  .report .note { margin: 4px 0 6px; white-space: pre-wrap; }
-  .report.auto .head b { color: #a06a12; }
-  .big { font-size: 13px; padding: 5px 10px; }
-  .big.danger { border-color: #e7b9b2; }
-  .count { display: inline-block; min-width: 20px; padding: 0 6px; border-radius: 10px; background: var(--brick); color: #fff; font-size: 12px; text-align: center; margin-left: 6px; }
-  .count.zero { background: #c9c3b5; }
-  .pic { display: block; max-width: 320px; max-height: 200px; border-radius: 8px; margin: 4px 0 6px; background: var(--edge); }
-  .pics { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; }
-  .pics .pic { max-width: 100%; width: 100%; aspect-ratio: 16 / 10; object-fit: cover; margin: 0 0 4px; }
+  .report .note { margin: 6px 0; white-space: pre-wrap; }
+  .pic { display: block; max-width: 320px; width: 100%; max-height: 200px; object-fit: cover; border-radius: 8px; margin: 6px 0; background: var(--edge); }
+  .pics { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 12px; }
+  .pics .pic { max-width: 100%; aspect-ratio: 16 / 10; margin: 0 0 4px; }
+  .group { border-top: 1px solid var(--line); padding: 12px 0; }
+  .group:first-child { border-top: 0; padding-top: 0; }
+  .members { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .member { display: inline-flex; align-items: center; gap: 4px; background: #fff; border: 1px solid var(--edge); border-radius: 16px; padding: 2px 4px 2px 10px; font-size: 13px; }
+  .member button { border: 0; padding: 0 6px; font-size: 15px; line-height: 1; color: var(--muted); background: transparent; }
+  .member button:hover { color: var(--brick); }
+  .mono { font-family: ui-monospace, Consolas, monospace; letter-spacing: .08em; }
+  details.menu { display: contents; }
+  details.menu > summary { list-style: none; border: 1px solid var(--edge); background: #fff; border-radius: 8px; padding: 5px 10px; color: var(--ink); font-size: 13px; line-height: 1.35; cursor: pointer; }
+  details.menu > summary::-webkit-details-marker { display: none; }
+  details.menu[open] > summary { background: var(--ink); color: #fff; border-color: var(--ink); }
+  details.menu > div { display: contents; }
+  td b, td:first-child { white-space: nowrap; }
+  @media (max-width: 760px) { td:first-child { white-space: normal; } }
+
+  #note { position: fixed; right: 16px; bottom: 16px; max-width: min(520px, calc(100vw - 32px)); background: var(--ink); color: #fff; padding: 12px 16px; border-radius: 10px; display: none; white-space: pre-wrap; user-select: all; z-index: 20; box-shadow: 0 6px 20px rgba(0,0,0,.2); }
+  #note.bad { background: var(--brick); }
+  dialog { border: 0; border-radius: 14px; padding: 18px; width: min(440px, calc(100vw - 24px)); color: var(--ink); background: var(--card); box-shadow: 0 10px 40px rgba(0,0,0,.25); }
+  dialog::backdrop { background: rgba(30,36,48,.45); }
+  dialog p { margin: 0 0 12px; white-space: pre-wrap; }
+  dialog input { width: 100%; margin-bottom: 12px; }
+  dialog .acts { justify-content: flex-end; }
+
+  /* phone: the side bar becomes a strip of tabs, tables become cards */
+  @media (max-width: 760px) {
+    .app { display: block; }
+    nav.side { position: sticky; top: 0; z-index: 10; height: auto; flex-direction: row; overflow-x: auto; padding: 8px; gap: 4px; scrollbar-width: none; }
+    nav.side::-webkit-scrollbar { display: none; }
+    nav.side .brand-sub, nav.side .foot { display: none; }
+    nav.side .brand { font-size: 15px; padding: 7px 8px 7px 4px; white-space: nowrap; }
+    nav.side a { white-space: nowrap; padding: 7px 10px; flex: none; }
+    main { padding: 14px 12px 60px; }
+    h2 { font-size: 18px; }
+    .top .live { display: none; }
+    .tiles { grid-template-columns: repeat(2, 1fr); gap: 8px; }
+    .tile .v { font-size: 20px; }
+    .grid { grid-template-columns: 1fr; }
+    input[type=search] { max-width: none; }
+    table.cards, table.cards tbody, table.cards tr, table.cards td { display: block; width: 100%; }
+    table.cards tr.head { display: none; }
+    table.cards tr { border-bottom: 1px solid var(--line); padding: 10px 0; }
+    table.cards tr:last-child { border-bottom: 0; }
+    table.cards td { border: 0; padding: 2px 0; text-align: left !important; }
+    table.cards td[data-l]::before { content: attr(data-l) ': '; color: var(--muted); font-size: 12px; }
+    table.cards td.acts-cell { padding-top: 8px; }
+  }
 </style>
 </head>
 <body>
-<h1>City Hall</h1>
-<p class="sub">The server's back office: the world, the players and the save files. Refreshes every five seconds. <a href="/">Back to the game</a></p>
-<div class="grid">
-  <section class="wide" id="reportsBox"><h2>Reports<span class="count zero" id="reportCount">0</span></h2><div id="reports"></div>
-    <p class="sub" style="margin:8px 0 0"><small>From the Report button on place cards, and from the automatic check for roads that look like a drawing. Nobody in the shared world can change what someone else made, so taking away a vandal's work puts the place back: <b>Undo all</b> takes everything that account ever made, <b>Roll back here</b> takes everything anyone made within 200 m since just before the first suspect's first edit there. Both back the world up first. <b>Ban</b> also bans the addresses and devices they played from.</small></p></section>
-  <section class="wide" id="photosBox"><h2>Photos</h2><div id="photos" class="pics"></div>
-    <p class="sub" style="margin:8px 0 0"><small>The newest photos players pinned on the map's Photos layer. A photo is a picture the player's browser sent, so check it like a name: <b>Take down</b> removes it for everyone. Undo all by a player takes their photos down too.</small></p></section>
-  <section><h2>Named places</h2><div id="pins"></div></section>
-  <section><h2>Bans</h2><div id="bans"></div></section>
-  <section><h2>Server</h2><div class="kv" id="server"></div>
-    <div class="acts" style="margin-top:10px">
-      <button data-act="save">Save now</button><button data-act="backup">Back up now</button><a href="" id="dl"><button>Download region.json</button></a>
-      <button data-act="announce" data-ask="Message to everyone online:">Announce…</button>
-    </div></section>
-  <section><h2>World</h2><div class="kv" id="world"></div></section>
-  <section><h2>Growth</h2><div class="kv" id="growth"></div><table id="zoned" style="margin-top:8px"></table></section>
-  <section class="wide"><h2>Players</h2><table id="players"></table>
-    <p class="sub" style="margin:8px 0 0"><small>Reset password shows a new random password once: pass it on to the player. Free plots gives a player's land back to the map (buildings and roads stay). Delete account frees the name; the land stays under the id.</small></p></section>
-  <section><h2>Backups</h2><table id="backups"></table><p class="sub" style="margin:8px 0 0"><small>Restore puts a backup in place of the live world and restarts the server (a copy of the current world is kept first).</small></p></section>
-  <section><h2>Buildings</h2><table id="kinds"></table></section>
-  <section class="wide"><h2>Server log</h2><pre id="log"></pre></section>
+<div class="app">
+  <nav class="side" id="nav">
+    <div class="brand">City Hall</div>
+    <div class="brand-sub">One More Lane · the shared world</div>
+    <a href="#overview" data-v="overview">Overview</a>
+    <a href="#cities" data-v="cities">Cities <span class="badge zero" id="nCities"></span></a>
+    <a href="#people" data-v="people">People</a>
+    <a href="#groups" data-v="groups">Friend groups</a>
+    <a href="#towns" data-v="towns">Towns &amp; metros</a>
+    <a href="#moderation" data-v="moderation">Moderation <span class="badge zero" id="nReports">0</span></a>
+    <a href="#health" data-v="health">Health &amp; log</a>
+    <div class="foot"><span id="liveSide"></span><br><a href="/">Back to the game</a></div>
+  </nav>
+  <main id="main"></main>
 </div>
-<div id="cities" style="position:fixed;right:12px;top:8px"></div>
 <div id="note"></div>
+<dialog id="ask"><form method="dialog"><p id="askText"></p><input id="askInput" type="text" autocomplete="off"><div class="acts"><button value="no" formnovalidate>Cancel</button><button value="yes" id="askGo" class="primary">OK</button></div></form></dialog>
 <script>
-const key = new URLSearchParams(location.search).get('key');
-// (one city at a time: ?shard= picks it, the first by default)
-const shard = new URLSearchParams(location.search).get('shard');
-const q = '?' + new URLSearchParams({ ...(key ? { key } : {}), ...(shard ? { shard } : {}) });
+const params = new URLSearchParams(location.search);
+const key = params.get('key');
+const qs = (extra = {}) => '?' + new URLSearchParams({ ...(key ? { key } : {}), ...extra });
 const $ = (id) => document.getElementById(id);
-const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-const money = (n) => (n < 0 ? '-' : '') + '$' + (Math.abs(n) >= 1e6 ? (Math.abs(n) / 1e6).toFixed(2) + 'M' : Math.abs(n) >= 1e4 ? Math.round(Math.abs(n) / 1000) + 'k' : Math.round(Math.abs(n)));
-const ago = (t) => { if (!t) return 'never'; const s = (Date.now() - t) / 1000; return s < 90 ? Math.round(s) + ' s ago' : s < 5400 ? Math.round(s / 60) + ' min ago' : s < 129600 ? Math.round(s / 3600) + ' h ago' : Math.round(s / 86400) + ' d ago'; };
-const kv = (o) => Object.entries(o).map(([k, v]) => `<span>${esc(k)}</span><b>${esc(v)}</b>`).join('');
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const num = (n) => Number(n ?? 0).toLocaleString();
+const ago = (t) => { if (!t) return 'never'; const s = (Date.now() - t) / 1000; return s < 90 ? Math.max(0, Math.round(s)) + ' s ago' : s < 5400 ? Math.round(s / 60) + ' min ago' : s < 129600 ? Math.round(s / 3600) + ' h ago' : Math.round(s / 86400) + ' d ago'; };
+const dur = (sec) => sec < 5400 ? Math.round(sec / 60) + ' min' : sec < 172800 ? (sec / 3600).toFixed(1) + ' h' : (sec / 86400).toFixed(1) + ' days';
+const kv = (o) => Object.entries(o).map(([k, v]) => `<span>${esc(k)}</span><b>${v}</b>`).join('');
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const clock = (t) => `${DAYS[Math.floor(t / 86400) % 7]} ${String(Math.floor((t % 86400) / 3600)).padStart(2, '0')}:${String(Math.floor((t % 3600) / 60)).padStart(2, '0')} (day ${Math.floor(t / 86400) + 1})`;
+const STATE = { ready: 'Awake', loading: 'Waking', asleep: 'Asleep', sleeping: 'Going to sleep', down: 'Down', stopped: 'Stopped' };
+const chip = (state) => `<span class="chip ${esc(state)}">${esc(STATE[state] ?? state)}</span>`;
+const plural = (n, one, many = one + 's') => `${num(n)} ${n === 1 ? one : many}`;
+const cityLink = (id, name) => `<a href="#city/${encodeURIComponent(id)}">${esc(name ?? id)}</a>`;
+
+let O = null;          // the overview, as last fetched (/api/admin/overview: wakes nothing)
+let C = null;          // the open city's page (/api/admin/state?shard=: wakes it)
+let failed = false;
+const ui = { people: { q: '', f: 'all', more: 0 }, towns: { q: '' }, cities: { q: '' } };
+
+// ------------------------------------------------------------ notes and questions
 let noteTimer = 0;
-function note(text, sticky) { const n = $('note'); n.textContent = text; n.style.display = 'block'; clearTimeout(noteTimer); if (!sticky) noteTimer = setTimeout(() => { n.style.display = 'none'; }, 5000); }
+function note(text, sticky, bad) { const n = $('note'); n.textContent = text; n.className = bad ? 'bad' : ''; n.style.display = 'block'; clearTimeout(noteTimer); if (!sticky) noteTimer = setTimeout(() => { n.style.display = 'none'; }, 6000); }
 $('note').onclick = () => { $('note').style.display = 'none'; };
-$('dl').href = '/api/admin/save.json' + q;
-
-function renderCities(s) {
-  if (s.cities?.length > 1) $('cities').innerHTML = 'City: ' + s.cities.map((c) => c.id === s.city ? `<b>${esc(c.name)}</b>` : `<a href="/cityhall?${new URLSearchParams({ ...(key ? { key } : {}), shard: c.id })}">${esc(c.name)}</a> ${c.state === 'ready' ? '' : `(${esc(c.state)})`}`).join(' · ');
-}
-function renderPins(s) {
-  $('pins').innerHTML = (s.pins ?? []).length ? '<table><tr><th>Name</th><th>Named by</th><th>Population</th><th></th></tr>' + s.pins.map((p) => `<tr><td>${esc(p.name)}</td><td>${esc(p.by)}${p.ownerGuest ? ' <small>(guest)</small>' : ''}<br><small>${esc(String(p.owner ?? '').slice(0, 8))}</small></td><td>${p.size}</td><td><div class="acts">${p.ownerGuest ? `<button data-act="merge-player" data-id="${esc(p.owner)}" data-ask="Give ${esc(p.name)} and everything else ${esc(p.by)} made (named places, roads and buildings in every city, group place) to which account? Its name or id:" data-confirm="This can't be undone from here: ${esc(p.by)} is gone afterwards, and all their work is the account's. Go on?">Give to account…</button>` : ''}<button class="danger" data-act="pin-remove" data-id="${esc(p.id)}" data-confirm="Take ${esc(p.name)} off the map for everyone?">Remove</button></div></td></tr>`).join('') + '</table>' : '<small>No places named yet.</small>';
-}
-
-async function load() {
-  let s;
-  try { s = await (await fetch('/api/admin/state' + q)).json(); } catch { $('server').innerHTML = kv({ Status: 'Not answering' }); return; }
-  if (s.cities) { renderCities(s); renderPins(s); }
-  // (the city is asleep or down: what the front knows still shows, the named places and their owners among it)
-  if (!s.server) { $('server').innerHTML = kv({ Status: s.error ?? 'Not answering' }); return; }
-  renderReports(s);
-  $('photosBox').style.display = s.shared ? '' : 'none';
-  $('photos').innerHTML = (s.photos ?? []).length ? s.photos.map((p) => `<div><a href="/photos/${esc(p.id)}.jpg" target="_blank"><img class="pic" loading="lazy" src="/photos/${esc(p.id)}.jpg" alt=""></a>
-      <b>${esc(p.name)}</b> · ${ago(p.at)}${p.caption ? `<br>${esc(p.caption)}` : ''}<br><a href="/@${Math.round(p.x)},${Math.round(p.y)},17z" target="_blank"><small>${Math.round(p.x)}, ${Math.round(p.y)}</small></a>
-      <div class="acts"><button class="danger" data-act="photo-delete" data-photo="${esc(p.id)}" data-confirm="Take this photo by ${esc(p.name)} down for everyone?">Take down</button></div></div>`).join('') : '<small>No photos yet.</small>';
-  $('server').innerHTML = kv({ 'Up for': Math.round(s.server.uptime / 60) + ' min', 'Memory': s.server.memoryMb + ' MB', 'Traffic step': s.server.stepMs.toFixed(2) + ' ms', 'Last saved': ago(s.server.savedAt), 'Save format': 'v' + s.server.saveVersion, 'Players online': s.server.online, 'Disk': s.disk ? `${s.disk.usedMb} MB of ${s.disk.limitMb} MB${s.disk.freeMb != null ? `, ${s.disk.freeMb} MB free on the disk` : ''}${s.disk.over ? (s.disk.why === 'reserve' ? ': too little free on the disk, no new cities or photos' : ': nearly full, no new cities or photos') : ''}` : '?', 'Sent since start': `vehicles ${(s.server.sent.vehicles / 1e6).toFixed(1)} MB · text ${(s.server.sent.text / 1e6).toFixed(1)} MB (before compression) · files ${(s.server.sent.files / 1e6).toFixed(1)} MB`, 'Admin page': s.server.locked ? 'locked with ADMIN_KEY' : 'no ADMIN_KEY: opens only on the server\'s own machine', 'Rules': s.shared ? 'the shared world' : 'plots (WORLD_RULES=plots)' });
-  const w = s.world;
-  $('world').innerHTML = kv({ 'Game clock': clock(w.clock), 'Households': w.households.toLocaleString(), 'Jobs': w.jobs.toLocaleString(), 'Drivers': w.drivers.toLocaleString(), 'Vehicles': w.vehicles.toLocaleString(), 'Road segments': w.segments.toLocaleString(), 'Plots held': w.plotsHeld, 'Bus routes': w.routes, 'Corporate offers': w.deals, 'Terraforming stamps': w.terrain, 'Traffic speed': w.speedKmh.toFixed(0) + ' km/h', 'Approval': Math.round(w.approval) + '%' });
-  $('growth').innerHTML = kv({ 'Demand R / C / O / I': [w.demand.r, w.demand.c, w.demand.o, w.demand.i].map((v) => v.toFixed(2)).join(' / '), 'Growth rate': w.growthRate.toFixed(2), 'Utilities': Object.entries(w.utilities).map(([k, u]) => `${k} ${Math.round(u.demand)}/${u.supply}`).join(', '), 'Money pace': '×' + w.moneyPace });
-  $('zoned').innerHTML = '<tr><th>Zone</th><th class="n">Sides</th><th class="n">Metres</th><th class="n">Free</th></tr>' + Object.entries(w.zoned).map(([z, v]) => `<tr><td>${esc(z)}</td><td class="n">${v.sides}</td><td class="n">${v.metres}</td><td class="n">${v.free}</td></tr>`).join('');
-  $('kinds').innerHTML = '<tr><th>Kind</th><th class="n">Count</th></tr>' + Object.entries(w.kinds).sort((a, b) => b[1] - a[1]).map(([k, n]) => `<tr><td>${esc(k)}</td><td class="n">${n}</td></tr>`).join('');
-  // (a tier picked but not yet set survives the refresh)
-  const picked = new Map([...document.querySelectorAll('select[data-tier-of][data-picked]')].map((x) => [x.dataset.tierOf, x.value]));
-  $('players').innerHTML = '<tr><th>Player</th><th>Account</th><th>Seen</th><th>Town</th><th class="n">Plots</th><th class="n">Homes</th><th class="n">Treasury</th><th class="n">Net / hour</th><th class="n">Influence</th><th>Away</th><th></th></tr>' + s.players.map((p) => `<tr>
-      <td><span class="dot${p.online ? ' on' : ''}"></span><b>${esc(p.name)}</b><br><small>${esc(p.id.slice(0, 8))}</small></td>
-      <td>${p.account ? (p.guest ? 'guest, ' : '') + 'since ' + new Date(p.created).toLocaleDateString() + (p.sessions ? `<br><small>${p.sessions} session${p.sessions > 1 ? 's' : ''}</small>` : '') + (p.banned ? '<br><b style="color:var(--brick)">banned</b>' : '') : '<small>browser player<br>(no account)</small>'}</td>
-      <td>${p.online ? 'now' : ago(p.seen)}</td><td>${esc(p.tier)}${p.request ? `<br><small>asked for: ${esc(p.request)}</small>` : ''}</td>
-      <td class="n">${p.plots}</td><td class="n">${p.households}</td><td class="n">${money(p.cash)}</td><td class="n">${money(p.net)}</td><td class="n">${Math.floor(p.influence)}</td>
-      <td>${p.online ? '' : p.awaySeconds >= 900 ? 'books frozen' : Math.round(p.awaySeconds / 60) + ' min'}</td>
-      <td><div class="acts">
-        <button data-act="cash" data-id="${esc(p.id)}" data-ask="Set ${esc(p.name)}'s treasury to (dollars):" data-num>Money…</button>
-        <button data-act="influence" data-id="${esc(p.id)}" data-ask="Set ${esc(p.name)}'s influence to:" data-num>Influence…</button>
-        <span class="tier"><select data-tier-of="${esc(p.id)}" title="Tier">${(s.tiers ?? []).map((t, k) => `<option value="${k}"${k === p.tierIndex ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select><button data-act="tier" data-id="${esc(p.id)}" title="Put this town at the chosen tier (no reward for the jump; its tools follow)">Set tier</button></span>
-        <button data-act="goto" data-id="${esc(p.id)}">Where?</button>
-        ${p.online ? `<button data-act="kick" data-id="${esc(p.id)}">Kick</button>` : ''}
-        ${p.guest || !p.account ? `<button data-act="merge-player" data-id="${esc(p.id)}" data-ask="Give everything ${esc(p.name)} made (their named places, roads and buildings in every city, group place) to which account? Its name or id:" data-confirm="This can't be undone from here: ${esc(p.name)} is gone afterwards, and all their work is the account's. Go on?">Give to account…</button>` : ''}
-        ${p.account ? `<button data-act="reset" data-id="${esc(p.id)}" data-confirm="Give ${esc(p.name)} a new random password and sign them out everywhere?">Reset password</button>` : ''}
-        ${p.plots ? `<button class="danger" data-act="release" data-id="${esc(p.id)}" data-confirm="Give all ${p.plots} of ${esc(p.name)}'s plots back to the map?">Free plots</button>` : ''}
-        ${p.account ? (p.banned ? `<button data-act="unban" data-id="${esc(p.id)}">Unban</button>` : `<button class="danger" data-act="ban" data-id="${esc(p.id)}" data-ask="Ban ${esc(p.name)}: the reason (they are told it):" data-default="Broke the rules of the shared world.">Ban…</button>`) : ''}
-        ${s.shared ? `<button class="danger" data-act="undo-player" data-id="${esc(p.id)}" data-confirm="Take away everything ${esc(p.name)} ever made (roads, buildings, zoning, bus routes)? The world is backed up first.">Undo all</button>` : ''}
-        ${p.account ? `<button class="danger" data-act="delete" data-id="${esc(p.id)}" data-confirm="Delete ${esc(p.name)}'s account? They will not be able to sign in again.">Delete account</button>` : ''}
-      </div></td></tr>`).join('');
-  for (const x of document.querySelectorAll('select[data-tier-of]')) if (picked.has(x.dataset.tierOf)) { x.value = picked.get(x.dataset.tierOf); x.dataset.picked = '1'; }
-  $('backups').innerHTML = '<tr><th>When</th><th>Kind</th><th class="n">Size</th><th></th></tr>' + (s.backups.length ? s.backups.map((b) => `<tr><td>${new Date(b.at).toLocaleString()}</td><td>${esc(b.kind)}</td><td class="n">${(b.bytes / 1e6).toFixed(1)} MB</td><td><button class="danger" data-act="restore" data-name="${esc(b.name)}" data-confirm="Replace the live world with this backup and restart the server?">Restore</button></td></tr>`).join('') : '<tr><td colspan="4"><small>None yet.</small></td></tr>');
-  const log = $('log'), atEnd = log.scrollTop + log.clientHeight >= log.scrollHeight - 8;
-  log.textContent = s.log.join('\n');
-  if (atEnd) log.scrollTop = log.scrollHeight;
+/** A question: `input` asks for a line (its default), else it only asks to go on. Resolves with the line, true, or null. */
+function ask(text, { input, go = 'OK', danger } = {}) {
+  return new Promise((done) => {
+    const d = $('ask'), i = $('askInput');
+    $('askText').textContent = text;
+    i.style.display = input === undefined ? 'none' : '';
+    i.value = input ?? '';
+    $('askGo').textContent = go;
+    $('askGo').className = danger ? 'danger solid' : 'primary';
+    d.onclose = () => done(d.returnValue !== 'yes' ? null : input === undefined ? true : i.value.trim() || null);
+    d.returnValue = '';
+    d.showModal();
+    if (input !== undefined) { i.focus(); i.select(); }
+  });
 }
 
-/** The report queue: each report with who built round the spot lately, and the one-tap fixes. */
-function renderReports(s) {
-  const reports = s.reports ?? [];
-  $('reportCount').textContent = reports.length;
-  $('reportCount').className = 'count' + (reports.length ? '' : ' zero');
-  const game = (r) => `/@${Math.round(r.x)},${Math.round(r.y)},17z`;
-  $('reports').innerHTML = reports.length ? reports.map((r) => {
-    const first = r.suspects.length ? Math.min(...r.suspects.map((x) => x.first)) - 1000 : r.at - 3600_000;
-    return `<div class="report${r.auto ? ' auto' : ''}">
-      <div class="head"><b>${r.auto ? 'Automatic check' : 'Report from ' + esc(r.byName)}</b> · ${ago(r.at)} · <a href="${game(r)}" target="_blank">see it in the game (${Math.round(r.x)}, ${Math.round(r.y)})</a></div>
-      <div class="note">${esc(r.note) || '<small>(no note)</small>'}</div>
-      ${r.photo ? (r.photoGone ? '<small>(the photo has been taken down)</small>' : `<a href="/photos/${esc(r.photo)}.jpg" target="_blank"><img class="pic" src="/photos/${esc(r.photo)}.jpg" alt="The reported photo"></a><div class="acts" style="margin-bottom:6px"><button class="big danger" data-act="photo-delete" data-photo="${esc(r.photo)}" data-report="${r.id}" data-confirm="Take this photo down for everyone?">Take the photo down</button></div>`) : ''}
-      ${r.suspects.length ? `<table><tr><th>Built near here lately</th><th class="n">Edits here</th><th>When</th><th class="n">Made in all</th><th></th></tr>${r.suspects.map((x) => `<tr>
-        <td><b>${esc(x.name)}</b>${x.banned ? ' <small style="color:var(--brick)">banned</small>' : ''}<br><small>${esc(x.who.slice(0, 8))}</small></td>
-        <td class="n">${x.actions}</td><td>${ago(x.first)} to ${ago(x.last)}</td><td class="n">${x.made.roads} roads, ${x.made.buildings} buildings</td>
-        <td><div class="acts">
-          <button class="big danger" data-act="undo-player" data-id="${esc(x.who)}" data-report="${r.id}" data-confirm="Take away everything ${esc(x.name)} ever made (${x.made.roads} road pieces, ${x.made.buildings} buildings, their zoning and bus routes)? The world is backed up first.">Undo all by ${esc(x.name)}</button>
-          ${x.banned ? '' : `<button class="big danger" data-act="ban" data-id="${esc(x.who)}" data-report="${r.id}" data-ask="Ban ${esc(x.name)}: the reason (they are told it):" data-default="Broke the rules of the shared world.">Ban</button>`}
-        </div></td></tr>`).join('')}</table>` : '<small>Nobody has built within 200 m of the spot in the two days before the report.</small>'}
-      <div class="acts" style="margin-top:8px">
-        <button class="big danger" data-act="rollback" data-x="${r.x}" data-y="${r.y}" data-since="${first}" data-report="${r.id}" data-confirm="Take away everything anyone made within 200 m of this spot since ${esc(new Date(first).toLocaleString())}? The world is backed up first.">Roll back here (200 m, since ${esc(new Date(first).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }))} ${esc(new Date(first).toLocaleDateString())})</button>
-        <button class="big" data-act="resolve" data-report="${r.id}" data-ask="Close this report. What was done?" data-default="Looked at: nothing to do.">Close…</button>
-      </div></div>`;
-  }).join('') : '<small>No reports waiting.</small>';
-  const b = s.bans ?? { ips: 0, devices: 0, accounts: [] };
-  $('bans').innerHTML = (b.accounts.length ? '<table><tr><th>Account</th><th>When</th><th>Why</th><th></th></tr>' + b.accounts.map((a) => `<tr><td>${esc(a.name)}</td><td>${ago(a.at)}</td><td style="white-space:normal">${esc(a.why)}</td><td><button data-act="unban" data-id="${esc(a.id)}">Unban</button></td></tr>`).join('') + '</table>' : '<small>Nobody is banned.</small>') + `<p class="sub" style="margin:6px 0 0"><small>${b.ips} address${b.ips === 1 ? '' : 'es'} and ${b.devices} device${b.devices === 1 ? '' : 's'} banned with them.</small></p>`;
+// ------------------------------------------------------------ talking to the server
+async function act(body, shard) {
+  try {
+    const r = await (await fetch('/api/admin/do' + qs(shard ? { shard } : {}), { method: 'POST', body: JSON.stringify(body) })).json();
+    note(r.text, r.ok && body.act === 'reset', !r.ok);
+    return r;
+  } catch (e) { note('The server did not answer: ' + e.message, false, true); return { ok: false }; }
 }
+async function loadOverview() {
+  try { const r = await fetch('/api/admin/overview' + qs()); const o = await r.json(); failed = !r.ok || !o.cities; if (!failed) O = o; } catch { failed = true; }
+}
+async function loadCity(id) {
+  try { C = await (await fetch('/api/admin/state' + qs({ shard: id }))).json(); C._for = id; } catch { C = { _for: id, error: 'Not answering' }; }
+}
+
+// ------------------------------------------------------------ the views
+const route = () => { const h = decodeURIComponent(location.hash.slice(1)); const [v, ...rest] = h.split('/'); return { view: v || 'overview', arg: rest.join('/') }; };
+const views = { overview, cities, city, people, groups, towns, moderation, health };
+const keepCity = new Set();   // sleeping cities woken on purpose this visit
+
+function header(title, sub, crumbs) {
+  return `<div class="top"><div>${crumbs ? `<div class="crumbs">${crumbs}</div>` : ''}<h2>${title}</h2>${sub ? `<p>${sub}</p>` : ''}</div><div class="live">${failed ? '<span class="dot"></span>Server not answering' : '<span class="dot on"></span>Live · refreshes every 5 s'}</div></div>`;
+}
+
+function render() {
+  const { view } = route();
+  for (const a of document.querySelectorAll('nav.side a[data-v]')) a.classList.toggle('on', a.dataset.v === view || (view === 'city' && a.dataset.v === 'cities'));
+  $('nReports').textContent = O?.reports?.length ?? 0;
+  $('nReports').classList.toggle('zero', !O?.reports?.length);
+  const down = O?.cities?.filter((c) => c.state === 'down').length ?? 0;
+  $('nCities').textContent = down; $('nCities').classList.toggle('zero', !down); $('nCities').title = down ? `${down} down` : '';
+  $('liveSide').textContent = O ? `${plural(O.people.filter((p) => p.online).length, 'player')} online` : '';
+  const main = $('main');
+  // (what was being typed, what was open, and the log's place survive the refresh)
+  const focus = document.activeElement?.id, pos = focus ? [document.activeElement.selectionStart, document.activeElement.selectionEnd] : null;
+  const logEl = main.querySelector('pre.log'), logAtEnd = !logEl || logEl.scrollTop + logEl.clientHeight >= logEl.scrollHeight - 8;
+  const open = [...main.querySelectorAll('details[id]')].filter((d) => d.open).map((d) => d.id);
+  if (!O) { main.innerHTML = header('City Hall', failed ? 'The server is not answering.' : 'Loading…'); return; }
+  main.innerHTML = (views[view] ?? overview)();
+  for (const id of open) { const d = $(id); if (d) d.open = true; }
+  if (focus && $(focus)) { const el = $(focus); el.focus(); try { el.setSelectionRange(...pos); } catch {} }
+  for (const p of main.querySelectorAll('pre.log')) if (logAtEnd) p.scrollTop = p.scrollHeight;
+}
+
+function overview() {
+  const on = O.people.filter((p) => p.online), guests = O.people.filter((p) => p.guest).length;
+  const awake = O.cities.filter((c) => c.state === 'ready' || c.state === 'loading'), down = O.cities.filter((c) => c.state === 'down');
+  const h = O.health, mem = h.limitMb ? Math.round((h.rssMb / h.limitMb) * 100) : null, disk = Math.round((h.disk.usedMb / Math.max(1, h.disk.limitMb)) * 100);
+  const byCity = new Map(O.cities.map((c) => [c.id, c]));
+  const busy = O.cities.filter((c) => c.players > 0).sort((a, b) => b.players - a.players);
+  const trouble = [
+    down.length && `<div class="banner bad"><span><b>${down.length === 1 ? 'A city is' : `${down.length} cities are`} down:</b> ${down.map((c) => cityLink(c.id, c.name)).join(', ')}. The others carry on.</span></div>`,
+    h.disk.over && `<div class="banner bad"><span><b>The disk is nearly full</b> (${num(h.disk.usedMb)} of ${num(h.disk.limitMb)} MB): no new cities or photos until there is room.</span><a class="btn" href="#health">Health</a></div>`,
+    O.reports.length && `<div class="banner"><span><b>${O.reports.length === 1 ? 'A report is' : `${O.reports.length} reports are`} waiting</b> in the cities awake.</span><a class="btn" href="#moderation">Review</a></div>`,
+  ].filter(Boolean).join('');
+  return header('Overview', 'The whole shared world at a glance. Nothing on this page wakes a sleeping city: open one from Cities to see inside it.') + trouble + `
+    <div class="tiles">
+      <a class="tile" href="#people"><div class="k">Online now</div><div class="v">${num(on.length)}</div><div class="s">${plural(h.browsers, 'browser')}, ${plural(h.sockets, 'city socket')}</div></a>
+      <a class="tile" href="#people"><div class="k">Accounts</div><div class="v">${num(O.people.length - guests)}</div><div class="s">and ${plural(guests, 'guest')}</div></a>
+      <a class="tile${down.length ? ' warn' : ''}" href="#cities"><div class="k">Cities awake</div><div class="v">${awake.length} / ${O.cities.length}</div><div class="s">at most ${h.maxAwake} awake${down.length ? `, ${down.length} down` : ''}</div></a>
+      <a class="tile" href="#groups"><div class="k">Friend groups</div><div class="v">${num(O.groups.length)}</div><div class="s">${plural(O.groups.reduce((n, g) => n + g.members.length, 0), 'member')}</div></a>
+      <a class="tile" href="#towns"><div class="k">Named towns</div><div class="v">${num(O.towns.length)}</div><div class="s">${plural(O.metros.length, 'metro')}</div></a>
+      <a class="tile${O.reports.length ? ' warn' : ''}" href="#moderation"><div class="k">Open reports</div><div class="v">${O.reports.length}</div><div class="s">${plural(O.bans.accounts.length, 'ban')}</div></a>
+      <a class="tile${mem !== null && mem > 80 ? ' warn' : ''}" href="#health"><div class="k">Memory</div><div class="v">${num(h.rssMb)} MB</div><div class="s">${mem !== null ? `${mem}% of ${num(h.limitMb)} MB` : 'no limit set'}</div></a>
+      <a class="tile${h.disk.over ? ' warn' : ''}" href="#health"><div class="k">Disk</div><div class="v">${disk}%</div><div class="s">${num(h.disk.usedMb)} of ${num(h.disk.limitMb)} MB</div></a>
+    </div>
+    <div class="grid">
+      <section class="card"><h3>Who is online</h3>${on.length ? `<table>${on.slice(0, 30).map((p) => `<tr><td><span class="dot on"></span><b>${esc(p.name)}</b>${p.guest ? ' <small>guest</small>' : ''}</td><td>${p.in.length ? p.in.map((id) => cityLink(id, byCity.get(id)?.name)).join(', ') : '<small>on the globe</small>'}</td></tr>`).join('')}</table>${on.length > 30 ? `<p class="help"><a href="#people">${on.length - 30} more…</a></p>` : ''}` : '<div class="empty">Nobody is playing just now.</div>'}</section>
+      <section class="card"><h3>Cities with people in</h3>${busy.length ? `<table>${busy.map((c) => `<tr class="link" data-go="#city/${esc(c.id)}"><td><b>${esc(c.name)}</b></td><td>${chip(c.state)}</td><td class="n">${plural(c.players, 'player')}</td></tr>`).join('')}</table>` : '<div class="empty">Every city is empty.</div>'}
+        <p class="help">${awake.length} awake now, the rest asleep until someone goes there. <a href="#cities">All ${O.cities.length} cities</a></p></section>
+      <section class="card"><h3>Tell everyone</h3><p class="help" style="margin:0 0 10px">A message on the screen of everyone playing, in every city awake.</p><button data-do="announce-all">Announce…</button></section>
+    </div>`;
+}
+
+function cities() {
+  const q = ui.cities.q.toLowerCase();
+  const order = { down: 0, ready: 1, loading: 2, sleeping: 3, asleep: 4, stopped: 5 };
+  const list = O.cities.filter((c) => !q || c.name.toLowerCase().includes(q) || c.id.toLowerCase().includes(q)).sort((a, b) => b.players - a.players || order[a.state] - order[b.state] || a.name.localeCompare(b.name));
+  return header('Cities', 'Every city in the shared world: one square of the map each, made where someone first built. A city sleeps once nobody has been in it for five minutes, and wakes when someone comes. Tap one to see inside it.') + `
+    <div class="tools"><input type="search" id="cityQ" placeholder="Find a city" value="${esc(ui.cities.q)}"><small>${plural(list.length, 'city', 'cities')}</small></div>
+    <section class="card"><div class="scroll"><table class="cards"><tr class="head"><th>City</th><th>State</th><th class="n">Players</th><th class="n">Reports</th><th class="n">Tick</th><th class="n">Heap</th><th>Last wanted</th></tr>
+    ${list.map((c) => `<tr class="link" data-go="#city/${esc(c.id)}"><td><b>${esc(c.name)}</b><div class="id">${esc(c.id)}${c.pending ? ' · being surveyed' : ''}</div></td><td data-l="State">${chip(c.state)}</td>
+      <td class="n" data-l="Players">${c.players}</td><td class="n" data-l="Reports">${c.reports ? `<span class="chip bad">${c.reports}</span>` : c.state === 'ready' ? '0' : '<small>–</small>'}</td>
+      <td class="n" data-l="Tick">${c.health ? `${c.health.tickMs} ms` : '<small>–</small>'}</td><td class="n" data-l="Heap">${c.health ? `${c.health.heapMb} MB` : '<small>–</small>'}</td>
+      <td data-l="Last wanted">${c.players ? 'now' : ago(Date.now() - c.wantedAgo)}</td></tr>`).join('') || '<tr><td class="empty">No city by that name.</td></tr>'}</table></div>
+    <p class="help">Reports are counted only in cities awake. Opening a sleeping city wakes it, which takes a few seconds and some memory.</p></section>`;
+}
+
+function city() {
+  const id = route().arg, c = O.cities.find((x) => x.id === id);
+  const crumbs = `<a href="#cities">Cities</a> ›`;
+  if (!c) return header('No such city', '', crumbs);
+  const sleeping = c.state !== 'ready' && c.state !== 'loading';
+  const title = `${esc(c.name)} ${chip(c.state)}`;
+  if (sleeping && !keepCity.has(id)) {
+    return header(title, `<span class="id">${esc(c.id)}</span>`, crumbs) + `<div class="banner"><span>${esc(c.name)} is ${esc((STATE[c.state] ?? c.state).toLowerCase())}. Opening it wakes it (a few seconds, and some memory). Its save file can be downloaded without waking it.</span>
+      <span class="acts"><a class="btn" href="/api/admin/save.json${qs({ shard: c.id })}">Download save</a><button class="primary" data-wake="${esc(c.id)}">Wake and open</button></span></div>`;
+  }
+  const s = C && C._for === id ? C : null;
+  if (!s) return header(title, 'Opening…', crumbs);
+  if (!s.server) return header(title, '', crumbs) + `<div class="banner bad"><span>${esc(s.error ?? 'Not answering')}</span><a class="btn" href="/api/admin/save.json${qs({ shard: c.id })}">Download its last save</a></div>`;
+  const w = s.world, players = s.players ?? [];
+  const onHere = players.filter((p) => p.online).length;
+  const demand = w.demand ? ['r', 'c', 'o', 'i'].map((k) => `${k.toUpperCase()} ${Number(w.demand[k] ?? 0).toFixed(2)}`).join(' · ') : '–';
+  return header(title, `<span class="id">${esc(c.id)}</span>${c.cell ? ` · row ${c.cell.row}, column ${c.cell.col} of the map` : ''}`, crumbs) + `
+    <div class="tiles">
+      <div class="tile"><div class="k">Players here</div><div class="v">${onHere}</div><div class="s">of ${plural(players.length, 'player')} who built here</div></div>
+      <div class="tile"><div class="k">Households</div><div class="v">${num(w.households)}</div><div class="s">${num(w.jobs)} jobs</div></div>
+      <div class="tile"><div class="k">Traffic</div><div class="v">${num(w.vehicles)}</div><div class="s">vehicles, ${Number(w.speedKmh ?? 0).toFixed(0)} km/h average</div></div>
+      <div class="tile"><div class="k">Game clock</div><div class="v" style="font-size:17px">${clock(w.clock)}</div><div class="s">tick ${Number(s.server.stepMs).toFixed(1)} ms</div></div>
+    </div>
+    <div class="grid">
+      <section class="card wide"><h3>Players in ${esc(c.name)}</h3>${players.length ? `<div class="scroll"><table class="cards"><tr class="head"><th>Player</th><th>Account</th><th>Seen here</th><th></th></tr>
+        ${players.map((p) => `<tr><td><span class="dot${p.online ? ' on' : ''}"></span><b>${esc(p.name)}</b><div class="id">${esc(p.id.slice(0, 8))}</div></td>
+          <td data-l="Account">${p.account ? (p.guest ? '<span class="chip">guest</span>' : '<span class="chip info">account</span>') : '<small>no account</small>'}${p.banned ? ' <span class="chip bad">banned</span>' : ''}</td>
+          <td data-l="Seen here">${p.online ? 'now' : ago(p.seen)}</td>
+          <td class="acts-cell"><div class="acts">${personActs(p.id, p.name, { online: p.online, guest: p.guest || !p.account, account: p.account, banned: p.banned, city: c })}</div></td></tr>`).join('')}</table></div>` : '<div class="empty">Nobody has built here yet.</div>'}
+        <p class="help"><b>Undo all here</b> takes away everything that player made in ${esc(c.name)} (roads, buildings, zoning, lines), after a backup. Their work in other cities stays.</p></section>
+      <section class="card"><h3>The city</h3><div class="kv">${kv({ 'Households': num(w.households), 'Jobs': num(w.jobs), 'Drivers': num(w.drivers), 'Road segments': num(w.segments), 'Transit lines': num(w.routes), 'Terraforming stamps': num(w.terrain), 'Demand': demand, 'Growth rate': Number(w.growthRate ?? 0).toFixed(2), 'Utilities': esc(Object.entries(w.utilities ?? {}).map(([k, u]) => `${k} ${Math.round(u.demand)}/${u.supply}`).join(', ') || '–') })}</div></section>
+      <section class="card"><h3>Save and back up</h3><div class="kv">${kv({ 'Last saved': ago(s.server.savedAt), 'Save format': 'v' + esc(s.server.saveVersion) })}</div>
+        <div class="acts" style="margin-top:12px"><button data-do="save" data-city="${esc(c.id)}">Save now</button><button data-do="backup" data-city="${esc(c.id)}">Back up now</button><a class="btn" href="/api/admin/save.json${qs({ shard: c.id })}">Download save</a><button data-do="announce" data-city="${esc(c.id)}">Announce here…</button></div>
+        <details id="bk-${esc(c.id)}" style="margin-top:12px"><summary>${plural(s.backups.length, 'backup')}</summary>${s.backups.length ? `<table>${s.backups.map((b) => `<tr><td>${new Date(b.at).toLocaleString()}<div class="id">${esc(b.kind)} · ${(b.bytes / 1e6).toFixed(1)} MB</div></td><td class="n"><button class="danger" data-do="restore" data-city="${esc(c.id)}" data-name="${esc(b.name)}">Restore</button></td></tr>`).join('')}</table>` : '<div class="empty">None yet.</div>'}
+          <p class="help">Restore puts the backup in place of ${esc(c.name)} and restarts the city (a copy of it as it is now is kept first).</p></details></section>
+      <section class="card"><h3>Zoning</h3>${Object.keys(w.zoned ?? {}).length ? `<table><tr><th>Zone</th><th class="n">Sides</th><th class="n">Metres</th><th class="n">Free</th></tr>${Object.entries(w.zoned).map(([z, v]) => `<tr><td>${esc(z)}</td><td class="n">${num(v.sides)}</td><td class="n">${num(v.metres)}</td><td class="n">${num(v.free)}</td></tr>`).join('')}</table>` : '<div class="empty">Nothing zoned.</div>'}</section>
+      <section class="card"><h3>Buildings</h3><details id="kinds-${esc(c.id)}"><summary>${plural(Object.values(w.kinds ?? {}).reduce((a, b) => a + b, 0), 'building')} of ${Object.keys(w.kinds ?? {}).length} kinds</summary><table>${Object.entries(w.kinds ?? {}).sort((a, b) => b[1] - a[1]).map(([k, n]) => `<tr><td>${esc(k)}</td><td class="n">${num(n)}</td></tr>`).join('')}</table></details></section>
+      <section class="card wide"><h3>${esc(c.name)}'s log</h3><pre class="log">${esc((s.log ?? []).join('\n'))}</pre></section>
+    </div>`;
+}
+
+/** What can be done about one person: `o` says what they are (and `city`, on a city's page). The everyday ones show; the rest wait under ⋯. */
+function personActs(id, name, o) {
+  const d = (act, label, cls = '') => `<button${cls ? ` class="${cls}"` : ''} data-do="${act}" data-id="${esc(id)}" data-who="${esc(name)}"${o.city ? ` data-city="${esc(o.city.id)}" data-cityname="${esc(o.city.name)}"` : ''}>${label}</button>`;
+  const shown = [
+    o.online && d('kick', 'Kick'),
+    o.guest && d('merge-player', 'Give to account…'),
+    o.city && d('undo-player', 'Undo all here', 'danger'),
+  ].filter(Boolean);
+  const more = [
+    o.account && !o.guest && d('reset', 'Reset password'),
+    o.group && d('group-remove', 'Take out of group'),
+    o.account !== false && (o.banned ? d('unban', 'Unban') : d('ban', 'Ban…', 'danger')),
+    o.account && !o.city && d('delete', 'Delete account', 'danger'),
+  ].filter(Boolean);
+  return shown.join('') + (more.length ? `<details class="menu" id="m-${o.city ? 'c' : 'p'}-${esc(id)}"><summary title="More">⋯</summary><div>${more.join('')}</div></details>` : '');
+}
+
+function people() {
+  const P = ui.people, q = P.q.toLowerCase(), byCity = new Map(O.cities.map((c) => [c.id, c])), byGroup = new Map(O.groups.map((g) => [g.id, g]));
+  const counts = { all: O.people.length, online: 0, accounts: 0, guests: 0, groups: 0, banned: 0 };
+  for (const p of O.people) { if (p.online) counts.online++; if (p.guest) counts.guests++; else counts.accounts++; if (p.group) counts.groups++; if (p.banned) counts.banned++; }
+  const keep = { all: () => true, online: (p) => p.online, accounts: (p) => !p.guest, guests: (p) => p.guest, groups: (p) => p.group, banned: (p) => p.banned }[P.f];
+  const list = O.people.filter((p) => keep(p) && (!q || p.name.toLowerCase().includes(q) || p.id.startsWith(q))).sort((a, b) => Number(b.online) - Number(a.online) || (b.seen || b.created) - (a.seen || a.created));
+  const shown = list.slice(0, 100 + P.more);
+  const F = [['all', 'Everyone'], ['online', 'Online'], ['accounts', 'Accounts'], ['guests', 'Guests'], ['groups', 'In a group'], ['banned', 'Banned']];
+  return header('People', 'Everyone who plays, in every city. A guest is an account made for someone who has not signed up; a guest nobody has used for a while is forgotten.') + `
+    <div class="tools"><input type="search" id="peopleQ" placeholder="Find by name or id" value="${esc(P.q)}">
+      <div class="seg">${F.map(([k, l]) => `<button data-filter="${k}" class="${P.f === k ? 'on' : ''}">${l} <small>${num(counts[k])}</small></button>`).join('')}</div></div>
+    <section class="card"><div class="scroll"><table class="cards"><tr class="head"><th>Player</th><th>Kind</th><th>Where</th><th>Friend group</th><th class="n">Named places</th><th>Joined</th><th></th></tr>
+    ${shown.map((p) => { const g = p.group ? byGroup.get(p.group) : null; return `<tr><td><span class="dot${p.online ? ' on' : ''}"></span><b>${esc(p.name)}</b><div class="id">${esc(p.id.slice(0, 8))}</div></td>
+      <td data-l="Kind">${p.guest ? '<span class="chip">guest</span>' : '<span class="chip info">account</span>'}${p.banned ? ` <span class="chip bad" title="${esc(p.banned.why)}">banned</span>` : ''}</td>
+      <td data-l="Where">${p.online ? (p.in.length ? 'in ' + p.in.map((id) => cityLink(id, byCity.get(id)?.name)).join(', ') : 'on the globe') : `<small>seen ${ago(p.seen || p.created)}</small>`}</td>
+      <td data-l="Group">${g ? `<a href="#groups">${esc(g.name)}</a>${g.owner === p.id ? ' <small>(owner)</small>' : ''}` : '<small>–</small>'}</td>
+      <td class="n" data-l="Named places">${p.places || '<small>0</small>'}</td><td data-l="Joined">${new Date(p.created).toLocaleDateString()}${p.sessions ? `<div class="id">${plural(p.sessions, 'session')}</div>` : ''}</td>
+      <td class="acts-cell"><div class="acts">${personActs(p.id, p.name, { online: p.online, guest: p.guest, account: true, banned: !!p.banned, group: !!p.group })}</div></td></tr>`; }).join('') || '<tr><td class="empty">Nobody matches.</td></tr>'}</table></div>
+    ${list.length > shown.length ? `<p class="help">Showing ${num(shown.length)} of ${num(list.length)}. <button data-more>Show more</button></p>` : ''}
+    <p class="help"><b>Give to account</b> moves everything a guest made (roads, buildings, lines and named places in every city, and their group place) to an account, as if they had signed in to it: for a guest whose browser is gone. <b>Reset password</b> shows a new password once, to pass on. <b>Ban</b> also bans the addresses and devices they played from. <b>Delete account</b> frees the name; their work stays on the map. To take a player's work away, open the city it is in.</p></section>`;
+}
+
+function groups() {
+  const people = new Map(O.people.map((p) => [p.id, p]));
+  return header('Friend groups', 'Friends who build together: everyone in a group may change what the others made, and a metro is open to its owners\' groupmates. What each builds still has their own name on it. One group a player, up to 12 in a group.') + `
+    <section class="card">${O.groups.length ? O.groups.slice().sort((a, b) => b.members.length - a.members.length).map((g) => `<div class="group">
+      <div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap"><div><b style="font-size:15px">${esc(g.name)}</b> <small>· ${plural(g.members.length, 'member')} · ${g.members.filter((m) => m.online).length} online · started ${new Date(g.created).toLocaleDateString()}</small></div>
+      <div><small>invite code</small> <span class="mono">${esc(g.code)}</span></div></div>
+      <div class="members">${g.members.map((m) => `<span class="member"><span class="dot${m.online ? ' on' : ''}"></span>${esc(m.name)}${m.id === g.owner ? ' <small>owner</small>' : ''}${m.guest ? ' <small>guest</small>' : ''}${people.get(m.id)?.banned ? ' <span class="chip bad">banned</span>' : ''}<button title="Take ${esc(m.name)} out of ${esc(g.name)}" data-do="group-remove" data-id="${esc(m.id)}" data-who="${esc(m.name)}">×</button></span>`).join('')}</div>
+    </div>`).join('') : '<div class="empty">No friend groups yet.</div>'}
+    <p class="help">Taking a player out works as if they had left: if it was the owner, the group passes to whoever has been in it longest, and the last to go ends it.</p></section>`;
+}
+
+function towns() {
+  const q = ui.towns.q.toLowerCase();
+  const list = O.towns.filter((t) => !q || t.name.toLowerCase().includes(q) || t.by.toLowerCase().includes(q) || (t.metro ?? '').toLowerCase().includes(q));
+  return header('Towns & metros', 'Places players have named on the map, with what the cities last counted in them. Towns that grow into each other share an urban area; a metro is an area kept for the signed-in players whose towns make it up. A smaller town can merge into a bigger one as a neighbourhood when its owner agrees.') + `
+    <div class="grid">
+    <section class="card wide"><h3>Metros <small>${O.metros.length}</small></h3>${O.metros.length ? `<div class="scroll"><table class="cards"><tr class="head"><th>Metro</th><th>Kept for</th><th class="n">Area</th></tr>${O.metros.slice().sort((a, b) => b.km2 - a.km2).map((m) => `<tr><td><b>${esc(m.name)}</b></td><td data-l="Kept for">${m.by.map(esc).join(', ')}</td><td class="n" data-l="Area">${m.km2} km²</td></tr>`).join('')}</table></div>` : '<div class="empty">No town has grown into a metro yet.</div>'}
+      <p class="help">Nobody but a metro's owners (and their groupmates) builds inside it. It follows the daily count, so it can lag a game day behind what was just built.</p></section>
+    <section class="card wide"><div class="tools" style="margin-bottom:8px"><h3 style="margin:0">Named towns <small>${O.towns.length}</small></h3><input type="search" id="townQ" placeholder="Find a town, owner or metro" value="${esc(ui.towns.q)}"></div>
+    <div class="scroll"><table class="cards"><tr class="head"><th>Town</th><th>Named by</th><th class="n">People</th><th class="n">Homes</th><th class="n">Jobs</th><th>Part of</th><th></th></tr>
+    ${list.map((t) => `<tr><td><b>${esc(t.name)}</b><div class="id">${t.lat.toFixed(3)}, ${t.lon.toFixed(3)}${t.made ? ` · named ${ago(t.made)}` : ''}</div></td>
+      <td data-l="Named by">${esc(t.by)}${t.ownerGuest ? ' <span class="chip">guest</span>' : ''}</td>
+      <td class="n" data-l="People">${num(t.size)}</td><td class="n" data-l="Homes">${num(t.households)}</td><td class="n" data-l="Jobs">${num(t.jobs)}</td>
+      <td data-l="Part of">${[t.of && `neighbourhood of <b>${esc(t.of)}</b>`, t.metro && `${esc(t.metro)} metro`, !t.metro && t.area && t.area !== t.name && `${esc(t.area)} area`, t.offer && `<span class="chip warn">${esc(t.offer)} offers to merge</span>`].filter(Boolean).join('<br>') || '<small>on its own</small>'}</td>
+      <td class="acts-cell"><div class="acts">${t.ownerGuest ? `<button data-do="merge-player" data-id="${esc(t.owner)}" data-who="${esc(t.by)}">Give to account…</button>` : ''}<button class="danger" data-do="pin-remove" data-id="${esc(t.id)}" data-who="${esc(t.name)}">Remove name</button></div></td></tr>`).join('') || '<tr><td class="empty">No town matches.</td></tr>'}</table></div>
+    <p class="help"><b>Remove name</b> takes the name off the map (a bad name, say): the town's roads and buildings stay, and its neighbourhoods become places of their own again.</p></section></div>`;
+}
+
+function moderation() {
+  return header('Moderation', 'Reports from the Report button on place cards and from the automatic check for roads that look like a drawing, the newest photos, and the bans. Reports and photos come from the cities awake.') + `
+    <div class="grid">
+    <section class="card wide"><h3>Reports <span class="badge${O.reports.length ? '' : ' zero'}">${O.reports.length}</span></h3><div>${O.reports.length ? O.reports.map(reportHtml).join('') : '<div class="empty">No reports waiting.</div>'}</div>
+      <p class="help">Nobody in the shared world can change what someone else made, so taking away a vandal's work puts the place back: <b>Undo all</b> takes everything that player made in that city, <b>Roll back here</b> everything anyone made within 200 m since just before the first suspect's first edit there. Both back the city up first. <b>Ban</b> also bans the addresses and devices they played from.</p></section>
+    <section class="card wide"><h3>Photos</h3><div class="pics">${O.photos.length ? O.photos.map((p) => `<div><a href="/photos/${esc(p.id)}.jpg" target="_blank"><img class="pic" loading="lazy" src="/photos/${esc(p.id)}.jpg" alt=""></a>
+      <b>${esc(p.name)}</b> <small>· ${ago(p.at)} · ${cityLink(p.city, p.cityName)}</small>${p.caption ? `<br>${esc(p.caption)}` : ''}
+      <div class="acts" style="margin-top:4px"><button class="danger" data-do="photo-delete" data-photo="${esc(p.id)}" data-who="${esc(p.name)}" data-city="${esc(p.city)}">Take down</button></div></div>`).join('') : '<div class="empty">No photos in the cities awake.</div>'}</div></section>
+    <section class="card wide"><h3>Bans</h3>${O.bans.accounts.length ? `<div class="scroll"><table class="cards"><tr class="head"><th>Account</th><th>When</th><th>Why</th><th></th></tr>${O.bans.accounts.map((a) => `<tr><td><b>${esc(a.name)}</b></td><td data-l="When">${ago(a.at)}</td><td data-l="Why">${esc(a.why)}</td><td class="acts-cell"><button data-do="unban" data-id="${esc(a.id)}" data-who="${esc(a.name)}">Unban</button></td></tr>`).join('')}</table></div>` : '<div class="empty">Nobody is banned.</div>'}
+      <p class="help">${plural(O.bans.ips ?? 0, 'address', 'addresses')} and ${plural(O.bans.devices ?? 0, 'device')} banned with them.</p></section></div>`;
+}
+
+function reportHtml(r) {
+  const first = r.suspects.length ? Math.min(...r.suspects.map((x) => x.first)) - 1000 : r.at - 3600_000;
+  const cityAttrs = `data-city="${esc(r.city)}" data-report="${r.id}"`;
+  return `<div class="report">
+    <div><b>${r.auto ? 'Automatic check' : 'Report from ' + esc(r.byName)}</b> <small>· ${ago(r.at)} · in ${cityLink(r.city, r.cityName)} at ${Math.round(r.x)}, ${Math.round(r.y)}</small></div>
+    <div class="note">${esc(r.note) || '<small>(no note)</small>'}</div>
+    ${r.photo ? (r.photoGone ? '<small>(the photo has been taken down)</small>' : `<a href="/photos/${esc(r.photo)}.jpg" target="_blank"><img class="pic" src="/photos/${esc(r.photo)}.jpg" alt="The reported photo"></a><div class="acts" style="margin-bottom:6px"><button class="danger" data-do="photo-delete" data-photo="${esc(r.photo)}" data-who="the reported" ${cityAttrs}>Take the photo down</button></div>`) : ''}
+    ${r.suspects.length ? `<div class="scroll"><table class="cards"><tr class="head"><th>Built near here lately</th><th class="n">Edits here</th><th>When</th><th class="n">Made in the city</th><th></th></tr>${r.suspects.map((x) => `<tr>
+      <td><b>${esc(x.name)}</b>${x.banned ? ' <span class="chip bad">banned</span>' : ''}<div class="id">${esc(x.who.slice(0, 8))}</div></td>
+      <td class="n" data-l="Edits here">${x.actions}</td><td data-l="When">${ago(x.first)} to ${ago(x.last)}</td><td class="n" data-l="Made">${x.made.roads} roads, ${x.made.buildings} buildings</td>
+      <td class="acts-cell"><div class="acts"><button class="danger" data-do="undo-player" data-id="${esc(x.who)}" data-who="${esc(x.name)}" data-cityname="${esc(r.cityName)}" ${cityAttrs}>Undo all by ${esc(x.name)}</button>
+        ${x.banned ? '' : `<button class="danger" data-do="ban" data-id="${esc(x.who)}" data-who="${esc(x.name)}" ${cityAttrs}>Ban</button>`}</div></td></tr>`).join('')}</table></div>` : '<small>Nobody has built within 200 m of the spot in the two days before the report.</small>'}
+    <div class="acts" style="margin-top:8px">
+      <button class="danger" data-do="rollback" data-x="${r.x}" data-y="${r.y}" data-since="${first}" ${cityAttrs}>Roll back here (200 m, since ${esc(new Date(first).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' }))})</button>
+      <button data-do="resolve" ${cityAttrs}>Close…</button>
+    </div></div>`;
+}
+
+function health() {
+  const h = O.health, mem = h.limitMb ? Math.min(100, (h.rssMb / h.limitMb) * 100) : null, disk = Math.min(100, (h.disk.usedMb / Math.max(1, h.disk.limitMb)) * 100);
+  const awake = O.cities.filter((c) => c.state !== 'asleep' && c.state !== 'stopped');
+  return header('Health & log', 'How the server is doing, and what it has been printing.') + `
+    <div class="grid">
+    <section class="card"><h3>Server</h3><div class="kv">${kv({
+      'Up for': dur(h.uptime), 'Memory': `${num(h.rssMb)} MB${h.limitMb ? ` of ${num(h.limitMb)} MB` : ''} (front heap ${num(h.heapMb)} MB)`,
+      'Players': `${plural(h.browsers, 'browser')}, ${plural(h.sockets, 'city socket')}`, 'Cities awake': `${h.awake} of at most ${h.maxAwake}`,
+      'Energy': esc(h.energy), 'City Hall': h.locked ? 'locked by ADMIN_KEY' : 'open on this machine only', 'Files sent': num(h.filesSent),
+    })}</div>${mem !== null ? `<div class="bar" title="Memory"><i class="${mem > 80 ? 'hot' : ''}" style="width:${mem}%"></i></div>` : ''}</section>
+    <section class="card"><h3>Disk</h3><div class="kv">${kv({ 'Used': `${num(h.disk.usedMb)} of ${num(h.disk.limitMb)} MB`, 'Soft limit': `${num(h.disk.softMb)} MB`, 'Free on the disk': h.disk.freeMb == null ? '?' : `${num(h.disk.freeMb)} MB` })}</div>
+      <div class="bar"><i class="${h.disk.over ? 'hot' : ''}" style="width:${disk}%"></i></div>${h.disk.over ? `<p class="help" style="color:var(--brick)">${h.disk.why === 'reserve' ? 'Too little free on the disk' : 'Nearly full'}: no new cities or photos.</p>` : ''}</section>
+    <section class="card"><h3>Trouble</h3><div class="kv">${kv({ 'Unhandled rejections': num(h.unhandledRejections), 'Handler errors': num(h.handlerErrors), 'Browser errors': num(h.clientErrors), 'Cells reached': `${num(h.cellsReached.reached)} (${num(h.cellsReached.ready)} ready)`, 'Last survey': h.lastSurvey ? `${esc(h.lastSurvey.id)}, ${(h.lastSurvey.ms / 1000).toFixed(1)} s, ${(h.lastSurvey.bytes / 1e6).toFixed(1)} MB` : 'none yet', 'Cities down': h.down.length ? esc(h.down.join(', ')) : 'none' })}</div></section>
+    <section class="card wide"><h3>Cities awake</h3>${awake.length ? `<div class="scroll"><table class="cards"><tr class="head"><th>City</th><th>State</th><th class="n">Players</th><th class="n">Tick (max)</th><th class="n">Heap</th><th class="n">Vehicles</th><th class="n">Buildings</th></tr>${awake.map((c) => `<tr class="link" data-go="#city/${esc(c.id)}"><td><b>${esc(c.name)}</b></td><td data-l="State">${chip(c.state)}</td><td class="n" data-l="Players">${c.players}</td><td class="n" data-l="Tick">${c.health ? `${c.health.tickMs} (${c.health.tickMaxMs}) ms` : '–'}</td><td class="n" data-l="Heap">${c.health ? `${c.health.heapMb} MB` : '–'}</td><td class="n" data-l="Vehicles">${c.health?.vehicles != null ? num(c.health.vehicles) : '–'}</td><td class="n" data-l="Buildings">${c.health?.buildings != null ? num(c.health.buildings) : '–'}</td></tr>`).join('')}</table></div>` : '<div class="empty">Every city is asleep.</div>'}</section>
+    ${h.lastClientErrors.length ? `<section class="card wide"><h3>Latest browser errors</h3><pre>${esc(h.lastClientErrors.join('\n\n'))}</pre></section>` : ''}
+    <section class="card wide"><h3>Server log</h3><pre class="log">${esc(O.log.join('\n'))}</pre><p class="help">The server's own lines. A city's are on its page.</p></section></div>`;
+}
+
+// ------------------------------------------------------------ what the buttons do
+/** Each action: what to ask first, and what to send (null: not after all). `b` is the button's data. */
+const ACTS = {
+  'announce-all': async () => { const v = await ask('A message on the screen of everyone playing, in every city awake:', { input: '', go: 'Send' }); return v ? { act: 'announce-all', value: v } : null; },
+  announce: async (b) => { const v = await ask(`A message on the screen of everyone in ${cityName(b.city)}:`, { input: '', go: 'Send' }); return v ? { act: 'announce', value: v } : null; },
+  save: async () => ({ act: 'save' }),
+  backup: async () => ({ act: 'backup' }),
+  restore: async (b) => (await ask(`Replace ${cityName(b.city)} with this backup and restart it? A copy of the city as it is now is kept first.`, { go: 'Restore', danger: true })) && { act: 'restore', name: b.name },
+  kick: async (b) => ({ act: 'kick', id: b.id }),
+  reset: async (b) => (await ask(`Give ${b.who} a new random password and sign them out everywhere? It is shown once, for you to pass on.`, { go: 'Reset password', danger: true })) && { act: 'reset', id: b.id },
+  delete: async (b) => (await ask(`Delete ${b.who}'s account? They won't be able to sign in again. What they built stays on the map.`, { go: 'Delete', danger: true })) && { act: 'delete', id: b.id },
+  ban: async (b) => { const v = await ask(`Ban ${b.who}. The reason (they are told it):`, { input: 'Broke the rules of the shared world.', go: 'Ban', danger: true }); return v ? { act: 'ban', id: b.id, why: v } : null; },
+  unban: async (b) => ({ act: 'unban', id: b.id }),
+  'merge-player': async (b) => {
+    const to = await ask(`Give everything ${b.who} made (roads, buildings and lines in every city, named places, group place) to which account? Its name or id:`, { input: '', go: 'Next' });
+    if (!to) return null;
+    return (await ask(`${b.who} is gone afterwards, and all their work is ${to}'s. This can't be undone from here. Go on?`, { go: 'Give to account', danger: true })) && { act: 'merge-player', id: b.id, to };
+  },
+  'group-remove': async (b) => (await ask(`Take ${b.who} out of their friend group?`, { go: 'Take out' })) && { act: 'group-remove', id: b.id },
+  'pin-remove': async (b) => (await ask(`Take the name ${b.who} off the map? Its roads and buildings stay.`, { go: 'Remove name', danger: true })) && { act: 'pin-remove', id: b.id },
+  'undo-player': async (b) => (await ask(`Take away everything ${b.who} made in ${b.cityname ?? cityName(b.city)} (roads, buildings, zoning, lines)? The city is backed up first.`, { go: 'Undo all', danger: true })) && { act: 'undo-player', id: b.id },
+  'photo-delete': async (b) => (await ask(`Take ${b.who === 'the reported' ? 'this' : b.who + "'s"} photo down for everyone?`, { go: 'Take down', danger: true })) && { act: 'photo-delete', photo: b.photo },
+  rollback: async (b) => (await ask(`Take away everything anyone made within 200 m of this spot in ${cityName(b.city)} since ${new Date(Number(b.since)).toLocaleString()}? The city is backed up first.`, { go: 'Roll back', danger: true })) && { act: 'rollback', x: Number(b.x), y: Number(b.y), since: Number(b.since), r: 200 },
+  resolve: async () => { const v = await ask('Close this report. What was done?', { input: 'Looked at: nothing to do.', go: 'Close report' }); return v ? { act: 'resolve', what: v } : null; },
+};
+const cityName = (id) => O?.cities.find((c) => c.id === id)?.name ?? id;
+/** Actions about an account, a group or a named place are the server's, whatever city; the rest are a city's own. */
+const FRONT = new Set(['kick', 'merge-player', 'reset', 'delete', 'ban', 'unban', 'pin-remove', 'group-remove', 'announce-all']);
 
 document.addEventListener('click', async (e) => {
-  const b = e.target.closest('button[data-act]');
+  for (const m of document.querySelectorAll('details.menu[open]')) if (!m.contains(e.target)) m.open = false;
+  const go = e.target.closest('[data-go]');
+  if (go && !e.target.closest('a,button')) { location.hash = go.dataset.go; return; }
+  const f = e.target.closest('[data-filter]');
+  if (f) { ui.people.f = f.dataset.filter; ui.people.more = 0; render(); return; }
+  if (e.target.closest('[data-more]')) { ui.people.more += 200; render(); return; }
+  const w = e.target.closest('[data-wake]');
+  if (w) { keepCity.add(w.dataset.wake); C = null; render(); await loadCity(w.dataset.wake); await loadOverview(); render(); return; }
+  const b = e.target.closest('button[data-do]');
   if (!b) return;
-  const a = { act: b.dataset.act, id: b.dataset.id, name: b.dataset.name };
-  if (b.dataset.confirm && !confirm(b.dataset.confirm)) return;
-  if (a.act === 'rollback') { a.x = Number(b.dataset.x); a.y = Number(b.dataset.y); a.since = Number(b.dataset.since); a.r = 200; }
-  if (a.act === 'resolve') a.report = Number(b.dataset.report);
-  if (b.dataset.photo) a.photo = b.dataset.photo;
-  if (a.act === 'ban' || a.act === 'resolve') {
-    const v = prompt(b.dataset.ask, b.dataset.default ?? '');
-    if (v === null) return;
-    if (a.act === 'ban') a.why = v; else a.what = v;
-    const r = await (await fetch('/api/admin/do' + q, { method: 'POST', body: JSON.stringify(a) })).json();
-    note(r.text);
-    if (r.ok && a.act === 'ban' && b.dataset.report) await fetch('/api/admin/do' + q, { method: 'POST', body: JSON.stringify({ act: 'resolve', report: Number(b.dataset.report), what: `Banned ${b.closest('tr')?.querySelector('b')?.textContent ?? ''}: ${v}` }) });
-    load();
-    return;
-  }
-  if (a.act === 'tier') { const sel = [...document.querySelectorAll('select[data-tier-of]')].find((x) => x.dataset.tierOf === a.id); if (!sel) return; a.value = Number(sel.value); }
-  if (b.dataset.ask) { const v = prompt(b.dataset.ask); if (v === null || v === '') return; a.value = 'num' in b.dataset ? Number(v.replace(/[, $]/g, '')) : v; if ('num' in b.dataset && !Number.isFinite(a.value)) return note('That is not a number.'); }
-  const r = await (await fetch('/api/admin/do' + q, { method: 'POST', body: JSON.stringify(a) })).json();
-  note(r.text, a.act === 'reset' || a.act === 'goto');
+  b.closest('details.menu')?.removeAttribute('open');
+  const d = b.dataset, body = await ACTS[d.do]?.(d);
+  if (!body) return;
+  if (!FRONT.has(body.act) && !d.city) return note('Which city? Open it from Cities first.', false, true);
+  if (body.act === 'resolve') body.report = Number(d.report);
+  b.disabled = true;
+  const r = await act(body, FRONT.has(body.act) ? undefined : d.city);
   // (a fix made from a report closes it, saying what was done)
-  if (r.ok && b.dataset.report && (a.act === 'rollback' || a.act === 'photo-delete')) await fetch('/api/admin/do' + q, { method: 'POST', body: JSON.stringify({ act: 'resolve', report: Number(b.dataset.report), what: r.text }) });
-  load();
+  if (r.ok && d.report && body.act !== 'resolve') await fetch('/api/admin/do' + qs({ shard: d.city }), { method: 'POST', body: JSON.stringify({ act: 'resolve', report: Number(d.report), what: body.act === 'ban' ? `Banned ${d.who}: ${body.why}` : r.text }) });
+  await refresh();
 });
-document.addEventListener('change', (e) => { if (e.target.matches('select[data-tier-of]')) e.target.dataset.picked = '1'; });
-load();
-setInterval(load, 5000);
+document.addEventListener('input', (e) => {
+  if (e.target.id === 'peopleQ') { ui.people.q = e.target.value; ui.people.more = 0; render(); }
+  if (e.target.id === 'townQ') { ui.towns.q = e.target.value; render(); }
+  if (e.target.id === 'cityQ') { ui.cities.q = e.target.value; render(); }
+});
+
+async function refresh() {
+  const { view, arg } = route();
+  const c = view === 'city' ? O?.cities.find((x) => x.id === arg) : null;
+  const wantCity = c && (c.state === 'ready' || c.state === 'loading' || keepCity.has(arg));
+  await Promise.all([loadOverview(), wantCity ? loadCity(arg) : null]);
+  if (!$('ask').open) render();
+}
+// (the old ?shard= links open that city's page)
+if (params.get('shard') && !location.hash) location.hash = '#city/' + params.get('shard');
+window.addEventListener('hashchange', () => { if (route().view !== 'city') C = null; window.scrollTo(0, 0); render(); refresh(); });
+(async () => { await loadOverview(); render(); await refresh(); })();
+setInterval(() => { if (!document.hidden && !$('ask').open) refresh(); }, 5000);
 </script>
 </body>
 </html>

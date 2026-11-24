@@ -741,6 +741,54 @@ export async function startFront(o: FrontOptions): Promise<Front> {
       s.server.sent.files = filesSent;
       return { ...s, world: { ...s.world, accounts: accounts.count }, log: [...serverLog, ...s.log].sort().slice(-300), ...own }; // (log lines start with the time)
     },
+    /**
+     * The whole server at a glance, for City Hall's front page: every city and how it stands, everyone with an account (online, and
+     * where), the friend groups, the named towns and the metros, the bans, the reports and photos of the cities awake, and the
+     * server's health. Nothing here wakes a city: what a sleeping city holds waits until someone opens it.
+     */
+    async overview() {
+      const now = Date.now(), all = accounts.list(), bannedIds = all.filter((a) => a.banned).map((a) => a.id);
+      const where = new Map<string, Set<string>>(), countIn = new Map<Shard, number>();
+      for (const c of conns.values()) { (where.get(c.id) ?? where.set(c.id, new Set()).get(c.id)!).add(c.shard.id); countIn.set(c.shard, (countIn.get(c.shard) ?? 0) + 1); }
+      for (const l of lines) if (!where.has(l.id)) where.set(l.id, new Set());
+      const list = [...shards.values()];
+      const peeked = await Promise.all(list.map(async (s) => [s, await s.peek<ReturnType<WorldHost['moderation']>>('moderation', bannedIds), await s.stats()] as const));
+      const pinList = pins.list(), book = places.book(pins.bookPins()), pinsOf = new Map<string, number>(), groupOf = new Map<string, string>();
+      for (const p of pinList) pinsOf.set(p.owner, (pinsOf.get(p.owner) ?? 0) + 1);
+      for (const g of groups.all()) for (const m of g.members) groupOf.set(m, g.id);
+      const km2 = (r: MetroRegion) => { let n = 0; for (const row of r.rows) for (let k = 0; k + 1 < row.length; k += 2) n += row[k + 1] - row[k]; return Math.round((n * r.step * r.step) / 1e4) / 100; };
+      const mem = process.memoryUsage();
+      return {
+        now,
+        cities: peeked.map(([s, , h]) => ({
+          id: s.id, name: s.entry.name, state: s.state, players: countIn.get(s) ?? 0, cell: s.entry.map.cell ?? null, pending: !!s.entry.pending,
+          wantedAgo: now - s.lastWanted, reports: 0, ...(h ? { health: h } : {}),
+        })).map((c, i) => ({ ...c, reports: peeked[i][1]?.reports.length ?? 0 })),
+        people: all.map((a) => ({ id: a.id, name: a.name, guest: a.guest, created: a.created, seen: a.seen, sessions: a.sessions, ...(a.banned ? { banned: a.banned } : {}), online: where.has(a.id), in: [...(where.get(a.id) ?? [])], group: groupOf.get(a.id) ?? null, places: pinsOf.get(a.id) ?? 0 })),
+        groups: groups.all().map((g) => ({ id: g.id, name: g.name, code: g.code, owner: g.owner, created: g.created, members: g.members.map((m) => ({ id: m, name: nameOf(m), guest: accounts.isGuest(m), online: online(m) })) })),
+        towns: pinList.map((p) => {
+          const t = book.towns.get(p.id), area = t?.area ? book.areas.get(t.area) : undefined, metro = t?.metro ? book.areas.get(t.metro) : undefined, offer = pins.offerOn(p.id);
+          return {
+            id: p.id, name: p.name, by: p.by, owner: p.owner, ownerGuest: accounts.isGuest(p.owner), size: p.size, lat: p.lat, lon: p.lon, made: pins.made(p.id),
+            households: t?.fig.households ?? 0, jobs: t?.fig.jobs ?? 0, km2: t ? Math.round(t.fig.km2 * 100) / 100 : 0,
+            area: area?.name ?? null, metro: metro?.name ?? null, of: p.of ? pins.get(p.of)?.name ?? p.of : null, offer: offer ? pins.get(offer)?.name ?? offer : null,
+          };
+        }),
+        metros: metroList().map((r) => ({ key: r.key, name: r.name, by: r.by, owners: r.owners, km2: km2(r) })),
+        bans: { ...moderation.bans, accounts: all.filter((a) => a.banned).map((a) => ({ id: a.id, name: a.name, ...a.banned! })) },
+        reports: peeked.flatMap(([s, m]) => (m?.reports ?? []).map((r) => ({ ...r, city: s.id, cityName: s.entry.name }))).sort((a, b) => b.at - a.at),
+        photos: peeked.flatMap(([s, m]) => (m?.photos ?? []).map((p) => ({ ...p, city: s.id, cityName: s.entry.name }))).sort((a, b) => b.at - a.at).slice(0, 40),
+        health: {
+          uptime: process.uptime(), rssMb: Math.round(mem.rss / 1e6), heapMb: Math.round(mem.heapUsed / 1e6), limitMb: MEMORY_LIMIT ? Math.round(MEMORY_LIMIT / 1e6) : null,
+          browsers: lines.size, sockets: conns.size, awake: list.filter((s) => s.state === 'ready' || s.state === 'loading').length, maxAwake: o.maxAwake ?? MAX_AWAKE,
+          down: list.filter((s) => s.state === 'down').map((s) => s.entry.name), unhandledRejections: faults.unhandledRejections, handlerErrors: faults.handlerErrors,
+          clientErrors: clientErrors.count, lastClientErrors: clientErrors.last.slice(-10).reverse(), cellsReached: cells.reach, lastSurvey: cells.lastSurvey, filesSent,
+          energy: SHARED ? (energy.unlimited ? 'off' : 'on') : 'n/a', locked: !!process.env.ADMIN_KEY,
+          disk: { usedMb: Math.round(disk.used / 1e6), limitMb: Math.round(diskLimit() / 1e6), softMb: Math.round(softLimit() / 1e6), over: disk.over, freeMb: disk.free === null ? null : Math.round(disk.free / 1e6), why: disk.why },
+        },
+        log: serverLog.slice(-300),
+      };
+    },
     // (a city that is down or asleep: its last save, as it is on the disk. On 2026-11-14 New York stayed down for days, running
     // out of memory on every start, and the copy needed to find out why could only come from a city that was up)
     saveFile: (url) => {
@@ -755,7 +803,24 @@ export async function startFront(o: FrontOptions): Promise<Front> {
       const close = () => { for (const c of conns.values()) if (c.id === id) c.ws.close(); };
       switch (a.act) {
         case 'pin-remove': { const p = pins.get(id); if (!p || !pins.remove(id)) throw new Error('No such place.'); pinsChanged([], [id]); return `${p.name} is off the map.`; }
-        case 'kick': close(); return `${name} disconnected (they can come straight back).`;
+        case 'kick': close(); for (const l of lines) if (l.id === id) l.ws.close(); return `${name} disconnected (they can come straight back).`;
+        // (a friend group: a member taken out, as if they had left; the last to go ends it)
+        case 'group-remove': {
+          const g = groups.of(id);
+          if (!g) throw new Error(`${name} is not in a group.`);
+          const r = groups.leave(id);
+          if (!r.ok) throw new Error(r.text);
+          sendGroups(r.touched);
+          for (const l of lines) if (l.id === id) raw(l.ws, { type: 'result', ok: true, text: `City Hall took you out of ${g.name}.` });
+          return `${name} is out of ${g.name}.`;
+        }
+        // (one message to everyone online, in every city awake: a city asleep has nobody in it)
+        case 'announce-all': {
+          const text = String(a.value ?? '').slice(0, 200);
+          if (!text.trim()) throw new Error('Say something.');
+          const told = [...shards.values()].filter((s) => s.state === 'ready');
+          return Promise.all(told.map((s) => s.peek<string>('act', { act: 'announce', value: text }))).then(() => `Told everyone online in ${told.length} cit${told.length === 1 ? 'y' : 'ies'}.`);
+        }
         // A guest's work (named places, group place, roads and buildings in every city) given to an account, as if the guest had
         // signed in to it from its own menu (mergeGuest): for a guest whose browser is gone. `id` the guest, `to` the account.
         case 'merge-player': {

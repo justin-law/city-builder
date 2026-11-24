@@ -96,6 +96,7 @@ const players = new Map<number, { sock: Socket; c: ReturnType<typeof host.connec
 function answer(what: string, arg: unknown): unknown {
   switch (what) {
     case 'state': return host.state(arg as Parameters<typeof host.state>[0]);
+    case 'moderation': return host.moderation(arg as string[]);
     case 'act': return host.act(arg as Record<string, unknown>);
     case 'saveFile': return host.saveFile();
     case 'debug': return host.debug();

@@ -1014,6 +1014,17 @@ export function createWorldHost(o: HostOptions) {
         log: serverLog,
       };
     },
+    /**
+     * Only what moderation needs (City Hall's overview asks every city awake for it, every few seconds): the open reports with who
+     * built round each spot, and the newest photos. `banned`: the accounts banned, for the report's suspects.
+     */
+    moderation(banned: string[] = []) {
+      const out = new Set(banned), open = moderation.reports.filter((r) => !r.done);
+      return {
+        reports: [...open].reverse().slice(0, 100).map((r) => ({ ...r, ...(r.photo ? { photoGone: !photos.get(r.photo) } : {}), suspects: r.suspects.map((s) => ({ ...s, made: madeBy(world, s.who), banned: out.has(s.who) })) })),
+        photos: photos.all().slice(-40).reverse(),
+      };
+    },
     saveFile() { save(); return fs.readFileSync(FILE, 'utf8'); },
     act(a: Record<string, unknown>): string {
       const id = String(a.id ?? ''), name = names.get(id) ?? id.slice(0, 8), value = Number(a.value);
@@ -1547,7 +1558,7 @@ export function createWorldHost(o: HostOptions) {
       const c = o.map.cell ? planeCell(o.map.cell.row, o.map.cell.col) : null;
       world.metroLock = c && regions.length ? new MetroLock(regions, (p) => cellToPlane(c, p), METRO_ADMINS, plots.mates) : null;
     },
-    connect, message, disconnect, upgraded, merge, prepare, commit, abort, undoEdit, reconcile, adopt: (p: CellPieces) => { const n = adoptPieces(world, p); if (n) { world.commit(); save(); } return n; }, save: saveNow, saveFile: admin.saveFile, state: admin.state, act: admin.act, debug: debugReport,
+    connect, message, disconnect, upgraded, merge, prepare, commit, abort, undoEdit, reconcile, adopt: (p: CellPieces) => { const n = adoptPieces(world, p); if (n) { world.commit(); save(); } return n; }, save: saveNow, saveFile: admin.saveFile, state: admin.state, moderation: admin.moderation, act: admin.act, debug: debugReport,
     /**
      * The first rebuild of the simulation, and its first step, before anyone is let in (shardWorker.ts, before it says it is
      * ready): on New York they take four or five seconds, which in the first tick froze everyone who had just joined.

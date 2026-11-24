@@ -74,9 +74,11 @@ thread each because the map, the water and the terraforming are module globals.
   `outlines` message with `sea` (so riverbanks don't become beaches), because the browser can't play a map whose water it can't name.
 - **Commands** are paid for at the front (`pay`): with `ENERGY=on` it takes the energy, and
   the city gives it back if the command fails or is undone.
-- **City Hall** is one city at a time (`/cityhall?shard=<id>`, with links between
-  them). Kicks, bans, password resets and deleting an account are the front's, and
-  cover every city. A restore puts back that city's world only, not the accounts.
+- **City Hall** (`server/admin.html`) opens on the whole server (`/api/admin/overview`, which wakes no
+  city): Overview, Cities, People, Friend groups, Towns & metros, Moderation (the reports and photos of every
+  city awake) and Health & log. A city's own page (`#city/<id>`, from `/api/admin/state?shard=<id>`) wakes it
+  only when asked. Kicks, bans, password resets, Give to account, groups, named places and deleting an account
+  are the front's, and cover every city. Undo all, rollback and a restore are that city's world only.
 - **A thread that stops** takes only its own city down: its players' browsers
   reconnect, and it is started again (at once after a restore; after a crash with a
   growing pause). One whose world won't load stays down until the server restarts,

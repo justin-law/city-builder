@@ -86,6 +86,8 @@ export class Groups {
   /** Every group's members, for the cities. */
   lists(): string[][] { return [...this.byId.values()].map((g) => [...g.members]); }
   get count(): number { return this.byId.size; }
+  /** Every group, oldest first (City Hall). */
+  all(): readonly Group[] { return [...this.byId.values()]; }
 
   private newCode(): string {
     for (;;) {

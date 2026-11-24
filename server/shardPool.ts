@@ -183,6 +183,12 @@ export class Shard {
     });
   }
 
+  /** Ask a world that is up something, without waking it or counting as wanting it (City Hall's overview): null if it isn't up or doesn't answer. */
+  peek<T>(what: Call, arg?: unknown, ms = 5000): Promise<T | null> {
+    if (this.state !== 'ready') return Promise.resolve(null);
+    return this.ask<T>(what, arg, ms).catch(() => null);
+  }
+
   /** How the city is doing (its /health figures), for the log: only if it is up, and without counting as wanting it, so it can still go to sleep. */
   stats(ms = 5000): Promise<Record<string, unknown> | null> {
     if (this.state !== 'ready') return Promise.resolve(null);

@@ -15,8 +15,10 @@ import type http from 'node:http';
 import path from 'node:path';
 
 export interface AdminContext {
-  /** Everything the page shows. */
+  /** One city's page (?shard=): wakes it. */
   state(url: URL): unknown;
+  /** The whole server at a glance: wakes nothing. */
+  overview(url: URL): unknown;
   /** Carry out an action; returns a line to show, or throws with a reason. */
   act(a: Record<string, unknown>, url: URL): string | Promise<string>;
   /** The save file, for downloading. */
@@ -66,6 +68,9 @@ export function handleAdmin(req: http.IncomingMessage, res: http.ServerResponse,
   } else if (p === '/api/admin/state') {
     res.setHeader('Content-Type', 'application/json');
     void (async () => ctx.state(url))().then((s) => res.end(JSON.stringify(s)), (e: unknown) => { res.statusCode = 503; res.end(JSON.stringify({ error: String(e) })); });
+  } else if (p === '/api/admin/overview') {
+    res.setHeader('Content-Type', 'application/json');
+    void (async () => ctx.overview(url))().then((s) => res.end(JSON.stringify(s)), (e: unknown) => { res.statusCode = 503; res.end(JSON.stringify({ error: String(e) })); });
   } else if (p === '/api/admin/save.json') {
     res.setHeader('Content-Type', 'application/json');
     res.setHeader('Content-Disposition', 'attachment; filename="region.json"');

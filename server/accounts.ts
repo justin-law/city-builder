@@ -277,10 +277,10 @@ export class Accounts {
   }
 
   /** Every account, without its secrets (for the admin page). */
-  list(): { id: string; name: string; created: number; sessions: number; guest: boolean; banned?: { at: number; why: string } }[] {
+  list(): { id: string; name: string; created: number; seen: number; sessions: number; guest: boolean; banned?: { at: number; why: string } }[] {
     const n = new Map<string, number>();
     for (const s of this.sessions.values()) n.set(s.id, (n.get(s.id) ?? 0) + 1);
-    return [...this.byId.values()].map((a) => ({ id: a.id, name: a.name, created: a.created, sessions: n.get(a.id) ?? 0, guest: !!a.guest, banned: a.banned }));
+    return [...this.byId.values()].map((a) => ({ id: a.id, name: a.name, created: a.created, seen: a.seen ?? 0, sessions: n.get(a.id) ?? 0, guest: !!a.guest, banned: a.banned }));
   }
 
   /** Ban an account (or lift the ban, with why = null). */
