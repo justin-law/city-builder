@@ -728,14 +728,18 @@ export async function startFront(o: FrontOptions): Promise<Front> {
   const nameOf = (id: string) => accounts.nameOf(id) ?? id.slice(0, 8);
   const admin: AdminContext = {
     async state(url) {
-      const s = await ask<ReturnType<WorldHost['state']>>(url, 'state', accounts.list());
-      s.server.sent.files = filesSent;
-      return {
-        ...s, world: { ...s.world, accounts: accounts.count }, log: [...serverLog, ...s.log].sort().slice(-300), // (lines start with the time)
+      // What the front knows itself, whether or not the city is running: the cities, the named places (each owner a guest or not,
+      // for Give to account), the bans. A city asleep or down used to leave the whole page empty, its towns and guests with it.
+      const own = {
         bans: { ...moderation.bans, accounts: accounts.list().filter((a) => a.banned).map((a) => ({ id: a.id, name: a.name, ...a.banned! })) },
-        cities: [...shards.values()].map((c) => ({ id: c.id, name: c.entry.name, state: c.state })), city: shardOf(url)?.id, pins: pins.list(),
+        cities: [...shards.values()].map((c) => ({ id: c.id, name: c.entry.name, state: c.state })), city: shardOf(url)?.id,
+        pins: pins.list().map((p) => ({ ...p, ownerGuest: accounts.isGuest(p.owner) })),
         disk: { usedMb: Math.round(disk.used / 1e6), limitMb: Math.round(diskLimit() / 1e6), softMb: Math.round(softLimit() / 1e6), over: disk.over, freeMb: disk.free === null ? null : Math.round(disk.free / 1e6), why: disk.why },
       };
+      let s: ReturnType<WorldHost['state']>;
+      try { s = await ask<ReturnType<WorldHost['state']>>(url, 'state', accounts.list()); } catch (e) { return { ...own, error: e instanceof Error ? e.message : String(e), log: serverLog.slice(-300) }; }
+      s.server.sent.files = filesSent;
+      return { ...s, world: { ...s.world, accounts: accounts.count }, log: [...serverLog, ...s.log].sort().slice(-300), ...own }; // (log lines start with the time)
     },
     // (a city that is down or asleep: its last save, as it is on the disk. On 2026-11-14 New York stayed down for days, running
     // out of memory on every start, and the copy needed to find out why could only come from a city that was up)

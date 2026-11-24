@@ -86,11 +86,19 @@ function note(text, sticky) { const n = $('note'); n.textContent = text; n.style
 $('note').onclick = () => { $('note').style.display = 'none'; };
 $('dl').href = '/api/admin/save.json' + q;
 
+function renderCities(s) {
+  if (s.cities?.length > 1) $('cities').innerHTML = 'City: ' + s.cities.map((c) => c.id === s.city ? `<b>${esc(c.name)}</b>` : `<a href="/cityhall?${new URLSearchParams({ ...(key ? { key } : {}), shard: c.id })}">${esc(c.name)}</a> ${c.state === 'ready' ? '' : `(${esc(c.state)})`}`).join(' · ');
+}
+function renderPins(s) {
+  $('pins').innerHTML = (s.pins ?? []).length ? '<table><tr><th>Name</th><th>Named by</th><th>Population</th><th></th></tr>' + s.pins.map((p) => `<tr><td>${esc(p.name)}</td><td>${esc(p.by)}${p.ownerGuest ? ' <small>(guest)</small>' : ''}<br><small>${esc(String(p.owner ?? '').slice(0, 8))}</small></td><td>${p.size}</td><td><div class="acts">${p.ownerGuest ? `<button data-act="merge-player" data-id="${esc(p.owner)}" data-ask="Give ${esc(p.name)} and everything else ${esc(p.by)} made (named places, roads and buildings in every city, group place) to which account? Its name or id:" data-confirm="This can't be undone from here: ${esc(p.by)} is gone afterwards, and all their work is the account's. Go on?">Give to account…</button>` : ''}<button class="danger" data-act="pin-remove" data-id="${esc(p.id)}" data-confirm="Take ${esc(p.name)} off the map for everyone?">Remove</button></div></td></tr>`).join('') + '</table>' : '<small>No places named yet.</small>';
+}
+
 async function load() {
   let s;
   try { s = await (await fetch('/api/admin/state' + q)).json(); } catch { $('server').innerHTML = kv({ Status: 'Not answering' }); return; }
+  if (s.cities) { renderCities(s); renderPins(s); }
+  // (the city is asleep or down: what the front knows still shows, the named places and their owners among it)
   if (!s.server) { $('server').innerHTML = kv({ Status: s.error ?? 'Not answering' }); return; }
-  if (s.cities?.length > 1) $('cities').innerHTML = 'City: ' + s.cities.map((c) => c.id === s.city ? `<b>${esc(c.name)}</b>` : `<a href="/cityhall?${new URLSearchParams({ ...(key ? { key } : {}), shard: c.id })}">${esc(c.name)}</a> ${c.state === 'ready' ? '' : `(${esc(c.state)})`}`).join(' · ');
   renderReports(s);
   $('photosBox').style.display = s.shared ? '' : 'none';
   $('photos').innerHTML = (s.photos ?? []).length ? s.photos.map((p) => `<div><a href="/photos/${esc(p.id)}.jpg" target="_blank"><img class="pic" loading="lazy" src="/photos/${esc(p.id)}.jpg" alt=""></a>
@@ -154,7 +162,6 @@ function renderReports(s) {
         <button class="big" data-act="resolve" data-report="${r.id}" data-ask="Close this report. What was done?" data-default="Looked at: nothing to do.">Close…</button>
       </div></div>`;
   }).join('') : '<small>No reports waiting.</small>';
-  $('pins').innerHTML = (s.pins ?? []).length ? '<table><tr><th>Name</th><th>Named by</th><th>Population</th><th></th></tr>' + s.pins.map((p) => `<tr><td>${esc(p.name)}</td><td>${esc(p.by)}<br><small>${esc(String(p.owner ?? '').slice(0, 8))}</small></td><td>${p.size}</td><td><button class="danger" data-act="pin-remove" data-id="${esc(p.id)}" data-confirm="Take ${esc(p.name)} off the map for everyone?">Remove</button></td></tr>`).join('') + '</table>' : '<small>No places named yet.</small>';
   const b = s.bans ?? { ips: 0, devices: 0, accounts: [] };
   $('bans').innerHTML = (b.accounts.length ? '<table><tr><th>Account</th><th>When</th><th>Why</th><th></th></tr>' + b.accounts.map((a) => `<tr><td>${esc(a.name)}</td><td>${ago(a.at)}</td><td style="white-space:normal">${esc(a.why)}</td><td><button data-act="unban" data-id="${esc(a.id)}">Unban</button></td></tr>`).join('') + '</table>' : '<small>Nobody is banned.</small>') + `<p class="sub" style="margin:6px 0 0"><small>${b.ips} address${b.ips === 1 ? '' : 'es'} and ${b.devices} device${b.devices === 1 ? '' : 's'} banned with them.</small></p>`;
 }

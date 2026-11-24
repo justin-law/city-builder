@@ -33,4 +33,20 @@ describe("City Hall's save download", () => {
     const none = await fetch(`http://127.0.0.1:${f.port}/api/admin/save.json?shard=nowhere`);
     expect(none.status).toBe(503);
   });
+
+  // (a city asleep or down left the whole page empty, its named places and their guest owners with it: nothing to give away)
+  it("still gives the named places and the cities when the city isn't running", async () => {
+    delete process.env.WORLD_MAP;
+    const d = fs.mkdtempSync(path.join(os.tmpdir(), 'statedown-'));
+    dirs.push(d);
+    const f = await startFront({ port: 0, dataDir: d, energy: new Energy(true), shutdownMs: 15000, idleMs: 60_000 });
+    fronts.push(f);
+    const r = await fetch(`http://127.0.0.1:${f.port}/api/admin/state?shard=nowhere`);
+    expect(r.status).toBe(200);
+    const s = (await r.json()) as { error?: string; pins?: unknown[]; cities?: unknown[]; server?: unknown };
+    expect(s.error).toBe('No such city.');
+    expect(s.server).toBeUndefined();
+    expect(Array.isArray(s.pins)).toBe(true);
+    expect(s.cities?.length).toBeGreaterThan(0);
+  });
 });
