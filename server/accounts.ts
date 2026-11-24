@@ -201,6 +201,12 @@ export class Accounts {
     return { id: a.id, name: a.name, guest: !!a.guest, banned: a.banned };
   }
 
+  /** An account's id, given its id or its name (any case). */
+  idOf(idOrName: string): string | undefined {
+    const s = idOrName.trim();
+    return this.byId.has(s) ? s : this.byName.get(s.replace(/\s+/g, ' ').toLowerCase())?.id;
+  }
+
   nameOf(id: string): string | undefined {
     return this.byId.get(id)?.name;
   }
@@ -220,12 +226,35 @@ export class Accounts {
     if (typeof token !== 'string' || token.length !== 64) return null;
     const s = this.sessions.get(sha(token)), g = s && s.expires > Date.now() ? this.byId.get(s.id) : undefined, a = this.byId.get(into);
     if (!g || !g.guest || g.banned || !a || a.guest || a.banned || g.id === a.id) return null;
-    this.byId.delete(g.id);
-    this.byName.delete(g.name.toLowerCase());
-    for (const [h, t] of this.sessions) if (t.id === g.id) this.sessions.delete(h);
-    this.mergedInto.set(g.id, a.id);
+    return this.join(g.id, g.name, a.id);
+  }
+
+  /**
+   * City Hall gives a guest's work to an account, with no token: for a guest whose browser is gone (an incognito window closed, say),
+   * whose towns its player can't otherwise get back. As takeGuest, by id: a live guest, or one forgotten after GUEST_DAYS (its work
+   * is still on the map under its id). The guest and why not as a string, or the guest merged.
+   */
+  giveGuest(from: string, into: string): { id: string; name: string } | string {
+    const g = this.byId.get(from), a = this.byId.get(into);
+    if (from === into) return 'That is the same player.';
+    if (this.mergedInto.has(from)) return 'That guest has already joined an account.';
+    if (g ? !g.guest : !this.forgotten.has(from)) return g ? `${g.name} is an account, not a guest.` : 'No such guest.';
+    if (g?.banned) return `${g.name} is banned.`;
+    if (!a) return 'No such account.';
+    if (a.guest) return `${a.name} is a guest: give it to an account.`;
+    if (a.banned) return `${a.name} is banned.`;
+    return this.join(from, g?.name ?? `A forgotten guest (${from.slice(0, 8)})`, a.id);
+  }
+
+  /** The guest `id` is gone, and its work is `into`'s (see merged). */
+  private join(id: string, name: string, into: string): { id: string; name: string } {
+    const g = this.byId.get(id);
+    if (g) { this.byId.delete(id); this.byName.delete(g.name.toLowerCase()); }
+    for (const [h, t] of this.sessions) if (t.id === id) this.sessions.delete(h);
+    this.forgotten.delete(id);
+    this.mergedInto.set(id, into);
     this.save();
-    return { id: g.id, name: g.name };
+    return { id, name };
   }
 
   /** Every guest that has joined an account: guest id -> account id (the worlds move the guests' work over as they wake). */

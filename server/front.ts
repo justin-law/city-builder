@@ -752,6 +752,15 @@ export async function startFront(o: FrontOptions): Promise<Front> {
       switch (a.act) {
         case 'pin-remove': { const p = pins.get(id); if (!p || !pins.remove(id)) throw new Error('No such place.'); pinsChanged([], [id]); return `${p.name} is off the map.`; }
         case 'kick': close(); return `${name} disconnected (they can come straight back).`;
+        // A guest's work (named places, group place, roads and buildings in every city) given to an account, as if the guest had
+        // signed in to it from its own menu (mergeGuest): for a guest whose browser is gone. `id` the guest, `to` the account.
+        case 'merge-player': {
+          // (`to`, or the page's `value`: the account's id or its name)
+          const given = String(a.to ?? a.value ?? '').trim(), to = accounts.idOf(given) ?? given, g = accounts.giveGuest(id, to);
+          if (typeof g === 'string') throw new Error(g);
+          const into = { id: to, name: nameOf(to) };
+          return mergeGuest(g, into).then((m) => `${g.name}'s work is ${into.name}'s now: ${m.places} named place${m.places === 1 ? '' : 's'}, ${m.roads} road pieces, ${m.buildings} buildings, ${m.lines} lines in the cities awake (the rest as they wake).`);
+        }
         case 'reset': { const pw = accounts.resetPassword(id); if (!pw) throw new Error('No such account.'); close(); return `${name}'s new password: ${pw}`; }
         case 'delete': if (!accounts.remove(id)) throw new Error('No such account.'); close(); return `${name}'s account deleted. What they built is still on the map under their id.`;
         case 'ban': case 'unban': {

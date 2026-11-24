@@ -68,6 +68,52 @@ describe('a guest joining an account (Accounts.takeGuest)', () => {
   });
 });
 
+describe('City Hall giving a guest to an account (Accounts.giveGuest)', () => {
+  const setUp = () => {
+    const f = path.join(dir('give-accounts'), 'accounts.json'), a = new Accounts(f);
+    const g = a.guest('1.1.2.1'), acct = a.signUp('Marta', 'a long enough password', '1.1.2.2');
+    if (!g.ok || !acct.ok) throw new Error('could not set up');
+    return { f, a, g, acct };
+  };
+
+  it("needs no token: the guest and its sessions go, and it is written down whose its work is", () => {
+    const { f, a, g, acct } = setUp();
+    expect(a.giveGuest(g.id, acct.id)).toEqual({ id: g.id, name: g.name });
+    expect(a.has(g.id)).toBe(false);
+    expect(a.check(g.token)).toBeNull();
+    expect(new Accounts(f).merged()).toEqual([[g.id, acct.id]]);
+    expect(typeof a.giveGuest(g.id, acct.id)).toBe('string'); // (never twice)
+  });
+
+  it('finds the account by name as well as by id', () => {
+    const { a, acct } = setUp();
+    expect(a.idOf('marta')).toBe(acct.id);
+    expect(a.idOf(acct.id)).toBe(acct.id);
+    expect(a.idOf('nobody')).toBeUndefined();
+  });
+
+  it('takes a guest forgotten after a month unused: its work is still on the map under its id', () => {
+    const { f, a, g, acct } = setUp();
+    expect(a.forgetGuests(Date.now() + 40 * 86400_000)).toBe(1);
+    expect(a.giveGuest(g.id, acct.id)).toMatchObject({ id: g.id });
+    expect(new Accounts(f).merged()).toEqual([[g.id, acct.id]]);
+  });
+
+  it('refuses an account as the guest, a guest as the account, itself, a banned guest and an unknown id', () => {
+    const { a, g, acct } = setUp();
+    const other = a.guest('1.1.2.3');
+    if (!other.ok) throw new Error('no guest');
+    expect(typeof a.giveGuest(acct.id, acct.id)).toBe('string');
+    expect(typeof a.giveGuest(acct.id, g.id)).toBe('string');
+    expect(typeof a.giveGuest(g.id, other.id)).toBe('string');
+    expect(typeof a.giveGuest('no-such-id', acct.id)).toBe('string');
+    expect(typeof a.giveGuest(g.id, 'no-such-id')).toBe('string');
+    a.ban(g.id, 'vandal');
+    expect(typeof a.giveGuest(g.id, acct.id)).toBe('string');
+    expect(a.merged()).toEqual([]);
+  });
+});
+
 describe('moving the ownership in a world (mergeOwners)', () => {
   it("moves every mark of the guest's to the account, and leaves everyone else's alone", () => {
     const w = new World();
@@ -220,5 +266,25 @@ describe('signing in from a guest, on a real server', () => {
     expect(other.ok).toBe(true);
     expect(other.merged).toBeUndefined();
     expect(await owners(A.id)).toContain(made.id);
+  }, 60000);
+
+  it("gives a guest whose browser is gone to an account, from City Hall", async () => {
+    const acct = await post('signup', { name: 'Owner', password: 'a long enough password' }, '10.9.2.1');
+    const g = await post('guest', {}, '10.9.2.2');
+    const inA = new Browser(front.port, g.token, A.id);
+    open.push(inA);
+    await inA.until('world');
+    expect((await inA.command(road(100, 1100))).ok).toBe(true);
+    const act = async (body: object) => (await (await fetch(`${api}/api/admin/do`, { method: 'POST', body: JSON.stringify(body) })).json()) as { ok: boolean; text: string };
+    // (an account is not a guest to give away)
+    expect((await act({ act: 'merge-player', id: acct.id, to: 'Builder' })).ok).toBe(false);
+    const r = await act({ act: 'merge-player', id: g.id, value: 'owner' });
+    expect(r.ok).toBe(true);
+    expect(r.text).toContain("is Owner's now");
+    await inA.closed; // (the guest is put off the server)
+    const a = await owners(A.id);
+    expect(a).not.toContain(g.id);
+    expect(a).toContain(acct.id);
+    expect((await act({ act: 'merge-player', id: g.id, to: acct.id })).ok).toBe(false); // (once)
   }, 60000);
 });
