@@ -39,13 +39,13 @@ export class WorkNear {
   of(who: string): readonly WorkPoint[] { return this.byOwner.get(who) ?? []; }
 
   /** Is `p` open to `who` in a metro kept for `owners`: their own work within reach, and none of the owners' nearer? */
-  opens(p: V2, who: string, owners: readonly string[]): boolean {
+  opens(p: V2, who: string, owners: readonly string[], mates?: ReadonlySet<string>): boolean {
     const i0 = Math.floor(p.x / this.reach), j0 = Math.floor(p.y / this.reach);
     let mine = Infinity, theirs = Infinity;
     for (let i = i0 - 1; i <= i0 + 1; i++) for (let j = j0 - 1; j <= j0 + 1; j++) {
       for (const q of this.grid.get(this.key(i, j)) ?? []) {
         const d = Math.hypot(q.x - p.x, q.y - p.y);
-        if (q.owner === who) mine = Math.min(mine, d);
+        if (q.owner === who || mates?.has(q.owner)) mine = Math.min(mine, d);
         else if (owners.includes(q.owner)) theirs = Math.min(theirs, d);
       }
     }

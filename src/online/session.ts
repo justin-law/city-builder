@@ -20,7 +20,7 @@ import type { World } from '../world/world';
 import { Connection, Fleet } from './client';
 import { PlaneConnection, splitId, setOneWayTypes } from './planeConnection';
 import { ROAD_TYPES } from '../net/roadTypes';
-import type { FromServer, PlayerInfo } from './protocol';
+import type { FromServer, GroupInfo, PlayerInfo } from './protocol';
 import { clientRules } from './shared';
 import { SharedShell } from '../ui/sharedShell';
 import { Blueprint } from '../ui/blueprint';
@@ -188,6 +188,8 @@ export async function joinRegion(g: Game): Promise<void> {
   let players: PlayerInfo[] = [], wasOk = false, id = '', name = '';
   /** The shared world's map-app screen (made when the server says it plays by the shared rules). */
   let shell: SharedShell | null = null;
+  /** The player's friend group, as the server last said (kept for the shell, which may not be made yet). */
+  let group: GroupInfo | null = null;
   /** The blueprint being drafted there (made with the shell). */
   let blueprint: Blueprint | null = null;
   /** The highest building id in the world when the server last sent it (see the 'world' message's `top`). */
@@ -222,6 +224,14 @@ export async function joinRegion(g: Game): Promise<void> {
 
   return new Promise((ready) => {
     const onMessage = (m: FromServer) => {
+      if (m.type === 'group') {
+        // (a groupmate's work is as good as one's own: the previews and the bulldozer ask clientRules, as the server asks its own)
+        group = m.group;
+        clientRules.friends = new Set(m.group?.members.map((p) => p.id) ?? []);
+        plane?.groupChanged();
+        shell?.group(m.group);
+        return;
+      }
       if (shell?.handle(m)) return;
       if (m.type === 'outlines') {
         registerWater(m.water, () => terrainWater(m));
@@ -404,6 +414,9 @@ export async function joinRegion(g: Game): Promise<void> {
             hud.legendSink = (html) => sh.drawViewKey(html);
             hud.escapeLayers = () => sh.escapeLayers();
             shell.welcome(m.name, !!m.guest, newGuest);
+            shell.group(group);
+            // (a browser on one city alone hears of its group only when it asks; on the plane the world line has said already: twice does no harm)
+            conn.send({ type: 'group', act: 'ask' });
             newGuest = false;
             if (movedNote) { const note = movedNote; movedNote = null; window.setTimeout(() => hud.onMessage(note), 1500); }
           }

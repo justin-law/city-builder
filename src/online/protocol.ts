@@ -76,7 +76,28 @@ export type ToServer =
   /** The towns ranked by people and by size (world/leaderboard.ts): answered with `leaderboard`. */
   | { type: 'leaderboardAsk' }
   /** Merging two towns: `id` is the smaller. Offer (`into`: the bigger, mine), or answer, take back or undo. */
-  | { type: 'pinMerge'; act: 'offer' | 'accept' | 'decline' | 'withdraw' | 'undo'; id: string; into?: string };
+  | { type: 'pinMerge'; act: 'offer' | 'accept' | 'decline' | 'withdraw' | 'undo'; id: string; into?: string }
+  /**
+   * My friend group (server/groups.ts): start one (`name`), join one by its invite code, leave, remove a member (`id`: the group's
+   * owner only), or a new invite code (the owner only). `ask`: what is my group? Answered with `group`, and a `result`.
+   */
+  | { type: 'group'; act: GroupAct; name?: string; code?: string; id?: string };
+
+/** What can be done about a friend group (the 'group' message). */
+export type GroupAct = 'ask' | 'create' | 'join' | 'leave' | 'kick' | 'code';
+
+/** A player's friend group as they see it: everyone in it may change what the others made (online/shared.ts ownWork). */
+export interface GroupInfo {
+  id: string; name: string;
+  /** The invite code: whoever has it may join. Any member may pass it on. */
+  code: string;
+  /** Who started it, or was handed it: they may remove members and make a new code. */
+  owner: string;
+  /** Longest in it first. */
+  members: { id: string; name: string; online: boolean; guest: boolean }[];
+  /** The most a group holds. */
+  max: number;
+}
 
 /**
  * A cell of the plane as the server knows it: nothing yet, its water being made, its water made but nobody has built in it,
@@ -196,6 +217,8 @@ export type FromServer =
   | { type: 'metros'; regions: MetroRegion[] }
   /** On the world line: the leaderboard, for this player. */
   | ({ type: 'leaderboard' } & Board)
+  /** The player's friend group, or null if they are in none: on joining, and whenever it changes. */
+  | { type: 'group'; group: GroupInfo | null }
   /** On the world line: what a cell is, when asked and whenever that changes. */
   | CellInfo;
 
@@ -226,7 +249,9 @@ export interface PlaceInfoMessage {
 /** A place card: what stands at a spot in the shared world, who made it and when (ms since 1970), and the last edits near it. */
 export interface PlaceInfo {
   what: string; kind: 'building' | 'road' | 'line' | 'ground';
-  by?: string; made?: number; mine?: boolean;
+  by?: string; made?: number;
+  /** Theirs to change: their own, or a friend's in their group (`friend`: then `by` is that friend). */
+  mine?: boolean; friend?: boolean;
   /** May this player bulldoze it? Their own, or (signed in) a guest's. */
   bulldoze?: boolean;
   /** It was made by a guest. */

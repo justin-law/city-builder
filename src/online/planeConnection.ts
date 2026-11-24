@@ -19,6 +19,7 @@ import { windowWater } from './windowWater';
 import { MetroLock, type MetroRegion } from '../world/metroLock';
 import { workCache, withoutOwn, type WorkNear } from '../world/ownWork';
 import { commandFootprint } from './metroFootprint';
+import { clientRules } from './shared';
 
 /**
  * The whole Earth as one connection, as far as the rest of the browser can tell: it speaks the messages of a single server, on a
@@ -138,14 +139,16 @@ export class PlaneConnection {
   world: Pick<World, 'net' | 'buildings' | 'version' | 'buildingsStamp'> | null = null;
   private workOf = workCache();
   private work = (): WorkNear | null => (this.world ? this.workOf(this.world) : null);
-  private lockOf(regions: MetroRegion[]): MetroLock { return new MetroLock(regions, (p) => windowToPlane(this.window, p)); }
+  private lockOf(regions: MetroRegion[]): MetroLock { return new MetroLock(regions, (p) => windowToPlane(this.window, p), undefined, () => clientRules.friends); }
+  /** The player's friend group has changed: a groupmate's metro is open to them (the red wash is worked out again). */
+  groupChanged(): void { this.metrosVersion++; }
 
   /** The metro that keeps this player from building at this point of the window, or null (shown before a tool is used: sharedShell.ts). */
   lockedAt(p: V2): MetroRegion | null { return this.metros.barring([p], this.you, this.work); }
   /** The metros near here that this player may not build in (the shaded areas while a tool is in hand), less the land round their own work. */
   lockedRegions(): MetroRegion[] {
     if (!this.metros.binds(this.you)) return [];
-    const theirs = this.metros.regions.filter((r) => !r.owners.includes(this.you)), work = theirs.length ? this.work() : null;
+    const theirs = this.metros.regions.filter((r) => !this.metros.opensTo(r, this.you)), work = theirs.length ? this.work() : null;
     if (!work) return theirs;
     const key = `${this.metrosVersion}:${this.window.x},${this.window.y},${this.window.k}`;
     if (this.carved?.work !== work || this.carved.key !== key) {
@@ -188,7 +191,7 @@ export class PlaneConnection {
       case 'view': { this.view(m); return; }
       case 'cmd': { this.edit(m.cmd); return; }
       case 'undo': { this.line.send({ type: 'editUndo' }); return; }
-      case 'pinAdd': case 'pinEdit': case 'placeAsk': case 'placesAsk': case 'leaderboardAsk': case 'pinMerge': { this.line.send(m); return; }
+      case 'pinAdd': case 'pinEdit': case 'placeAsk': case 'placesAsk': case 'leaderboardAsk': case 'pinMerge': case 'group': { this.line.send(m); return; }
       case 'resync': { for (const l of this.links.values()) l.conn?.send(m); return; }
       case 'place': case 'where': case 'report': {
         // (a line by its number, a place by where it is)

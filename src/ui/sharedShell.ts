@@ -1,6 +1,6 @@
 import { straight, type V2 } from '../net/geometry';
 import type { Command } from '../online/commands';
-import { FOUND_CELL, type FoundPlayer, type FromServer, type LineInfo, type PlaceInfo, type PlaceInfoMessage, type ToServer } from '../online/protocol';
+import { FOUND_CELL, type FoundPlayer, type FromServer, type GroupInfo, type LineInfo, type PlaceInfo, type PlaceInfoMessage, type ToServer } from '../online/protocol';
 import { Highlight } from '../render/highlight';
 import type { Tools } from '../input/tools';
 import { PITCH_MIN, type View } from '../render/view';
@@ -40,6 +40,7 @@ import { sizeCaption } from './sizeMenu';
 import type { BuildingKind } from '../world/buildings';
 import { SideMenu } from './sideMenu';
 import { LeaderboardPage } from './leaderboardView';
+import { GroupPage } from './groupView';
 import { PlayerStatsPage } from './playerStatsView';
 import { builders } from './buildersView';
 import { StreetView } from './streetView';
@@ -233,6 +234,7 @@ export class SharedShell {
   private stats: PlayerStatsPage;
   /** The towns ranked: in the side menu, and behind the trophy on the globe. */
   private board: LeaderboardPage;
+  private friends: GroupPage;
   /** The Photos layer and the camera button (photoLayer.ts). */
   readonly photos: PhotoLayer;
   /** The Player builds view's key on the map (buildersView.ts), and the timer that keeps its names fresh while it shows. */
@@ -338,7 +340,8 @@ export class SharedShell {
       if (!this.layerPop.classList.contains('hidden')) this.drawLayers();
     });
     this.board = new LeaderboardPage(() => d.send({ type: 'leaderboardAsk' }), (id) => { this.side.close(); this.goToPin(id); });
-    this.side = new SideMenu(r, [this.board, this.stats, {
+    this.friends = new GroupPage({ send: d.send, me: d.me, message: d.message });
+    this.side = new SideMenu(r, [this.board, this.friends, this.stats, {
       id: 'builds', title: 'Player builds map', blurb: 'Colour the map by who built what: yours in blue',
       icon: '<svg viewBox="0 0 24 24" class="line"><path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2z"/><path d="M9 4v14M15 6v14"/></svg>',
       toggle: { on: () => d.layers.now() === 'builders', set: (on) => d.layers.pick(on ? 'builders' : 'none') },
@@ -739,6 +742,11 @@ export class SharedShell {
     // after it, the starter goals, which a returning player still has until they are done or put away)
     if (newGuest || tourDue('shared')) FirstSteps.once('shared', 1500, newGuest);
     else window.setTimeout(() => { if (!FirstSteps.showing) StarterGoals.show(() => this.goalSense()); }, 1500);
+  }
+
+  /** The player's friend group, from the server (null: in none). */
+  group(g: GroupInfo | null): void {
+    this.friends.update(g);
   }
 
   players(n: number): void {
@@ -1706,7 +1714,7 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
   private showCard(info: PlaceInfo): void {
     this.cardInfo = info;
     if (info.line) { this.showLine(info, info.line); return; }
-    const by = info.kind === 'ground' ? '' : info.mine ? `Built by you${info.made ? `, ${ago(info.made)}` : ''}` : info.by ? `Built by <b>${esc(info.by)}</b>${info.guest ? ' (a guest)' : ''}${info.made ? `, ${ago(info.made)}` : ''}` : 'Here from the start';
+    const by = info.kind === 'ground' ? '' : info.friend && info.by ? `Built by <b>${esc(info.by)}</b> · your group${info.made ? `, ${ago(info.made)}` : ''}` : info.mine ? `Built by you${info.made ? `, ${ago(info.made)}` : ''}` : info.by ? `Built by <b>${esc(info.by)}</b>${info.guest ? ' (a guest)' : ''}${info.made ? `, ${ago(info.made)}` : ''}` : 'Here from the start';
     const pinned = this.cardAt ? this.pinPart(this.cardAt) : { row: '', button: '' };
     // (a bridge: yours, its type to pick from; anyone else's, its type in the line under the name)
     const br = info.bridge && Object.hasOwn(BRIDGES, info.bridge.style) ? BRIDGES[info.bridge.style] : null;
@@ -1740,7 +1748,7 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
     // (a line's card, however it came, a stop tapped or the list: the line is picked out on the map while it is open)
     this.lineId = l.id;
     this.d.tools.selected = { route: l.id };
-    const by = info.mine ? 'Opened by you' : info.by ? `Opened by <b>${esc(info.by)}</b>${info.guest ? ' (a guest)' : ''}` : 'Here from the start';
+    const by = info.friend && info.by ? `Opened by <b>${esc(info.by)}</b> · your group` : info.mine ? 'Opened by you' : info.by ? `Opened by <b>${esc(info.by)}</b>${info.guest ? ' (a guest)' : ''}` : 'Here from the start';
     this.card.innerHTML = `<div class="sw-grab"></div>
       <button type="button" class="sw-x" data-act="close" title="Close">×</button>
       <h3><i class="sw-swatch" style="background:${esc(l.color)}"></i>${esc(l.name)}</h3>

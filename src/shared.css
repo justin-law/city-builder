@@ -665,6 +665,43 @@ body.touring .sw-goals, body:has(#sw.searching) .sw-goals, body:has(#sw.card-ope
   #sw .sw-burger, #sw .sw-sidex { width: 44px; height: 44px; }
   #sw .sw-stats th, #sw .sw-stats td { height: 44px; }
 }
+/* Friend groups (groupView.ts), a page of the side menu: join or start one; in one, its code, who is in it, Leave. */
+#sw .sw-gform { margin: 14px 16px; }
+#sw .sw-gform label { display: block; margin-bottom: 6px; font-size: 14px; font-weight: 600; }
+#sw .sw-gform div { display: flex; gap: 8px; }
+#sw .sw-gform input { flex: 1; min-width: 0; height: 40px; padding: 0 12px; border: 1px solid #d6dbe2; border-radius: 8px; font: inherit; font-size: 16px; }
+#sw .sw-gform input[name="v"][autocapitalize] { text-transform: uppercase; letter-spacing: 0.12em; }
+#sw .sw-gform input[name="v"][autocapitalize]::placeholder { text-transform: none; letter-spacing: normal; }
+#sw .sw-gform button, #sw .sw-gbtn { flex: none; height: 40px; padding: 0 18px; border: 0; border-radius: 20px; background: var(--sw-blue); color: #fff; font-size: 14px; font-weight: 600; }
+#sw .sw-gbtn { height: 34px; padding: 0 14px; background: #e8f0fe; color: var(--sw-blue); }
+#sw .sw-ghead { padding: 14px 16px 4px; }
+#sw .sw-ghead b { display: block; font-size: 18px; font-weight: 600; overflow-wrap: anywhere; }
+#sw .sw-ghead small { font-size: 13px; color: var(--sw-muted); }
+#sw .sw-gcode { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 16px 0; padding: 10px 12px; border-radius: 10px; background: #f3f5f8; }
+#sw .sw-gcode span { flex-basis: 100%; font-size: 12px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--sw-muted); }
+#sw .sw-gcode b { flex: 1; min-width: 0; font: 600 22px/1.2 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; letter-spacing: 0.14em; user-select: all; }
+#sw .sw-gmembers { border-top: 1px solid var(--sw-edge); }
+#sw .sw-gmember { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 6px 12px 6px 16px; border-bottom: 1px solid var(--sw-edge); }
+#sw .sw-gmember.me { background: #f5f8fe; }
+#sw .sw-gmember > span:not(.sw-gconfirm) { flex: 1; min-width: 0; }
+#sw .sw-gmember b { display: block; font-size: 15px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#sw .sw-gmember small { display: block; font-size: 12.5px; color: var(--sw-muted); }
+#sw .sw-gdot { flex: none; width: 10px; height: 10px; border-radius: 50%; background: #c3c9d2; }
+#sw .sw-gdot.on { background: #1e8e3e; box-shadow: 0 0 0 3px rgba(30, 142, 62, 0.18); }
+#sw .sw-gx { flex: none; display: grid; place-items: center; width: 36px; height: 36px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--sw-muted); }
+#sw .sw-gx:hover { background: #f1f3f6; color: #c5221f; }
+#sw .sw-gx svg { width: 18px; height: 18px; }
+#sw .sw-gconfirm { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+#sw .sw-gconfirm button { height: 34px; padding: 0 14px; border: 0; border-radius: 17px; background: #eef1f5; color: var(--sw-ink); font-size: 14px; font-weight: 600; }
+#sw .sw-gconfirm .sw-gdanger { background: #c5221f; color: #fff; }
+#sw .sw-gleave { margin: 16px; }
+#sw button.sw-gleave { background: #fce8e6; color: #c5221f; }
+#sw .sw-gconfirm.sw-gleave > span { flex-basis: 100%; font-size: 14px; }
+@media (pointer: coarse) {
+  #sw .sw-gx { width: 44px; height: 44px; }
+  #sw .sw-gbtn, #sw .sw-gconfirm button { height: 40px; }
+  #sw .sw-gform input, #sw .sw-gform button { height: 44px; }
+}
 /* A phone, not searching: the ☰ is enough at the left of the bar (the magnifier goes, to leave room for where you are). */
 @media (max-width: 720px) {
   #sw:not(.searching) .sw-search .sw-glass { display: none; }

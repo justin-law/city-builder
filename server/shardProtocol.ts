@@ -8,7 +8,7 @@ import type { Player, ToHost } from './worldHost';
 export interface WorkerStart { entry: ShardEntry; dataDir: string; people: People; /** energy is off (the bar is hidden): no word of energy coming back */ energyOff?: boolean }
 
 /** Who has signed up and who is banned, for a world that needs to know (who may bulldoze what, who is listed). Anyone else is a guest (people.ts). */
-export interface People { signedIn: string[]; banned: string[]; /** What those signed in are called now. */ names?: [id: string, name: string][]; /** Guests who have joined an account: guest id -> account id (their work is the account's: see mergeOwner.ts). */ merged?: [string, string][] }
+export interface People { signedIn: string[]; banned: string[]; /** What those signed in are called now. */ names?: [id: string, name: string][]; /** Guests who have joined an account: guest id -> account id (their work is the account's: see mergeOwner.ts). */ merged?: [string, string][]; /** The friend groups, each its members (server/groups.ts): a groupmate's work is as good as one's own. */ groups?: string[][] }
 
 /** What the front asks of a world and gets an answer to (see shardWorker.ts). */
 export type Call = 'state' | 'act' | 'saveFile' | 'debug' | 'health' | 'prepare' | 'commit' | 'abort' | 'undoEdit' | 'reconcile' | 'census' | 'places' | 'heap' | 'merge' | 'region';
@@ -26,6 +26,8 @@ export type ToWorker =
   | { t: 'call'; call: number; what: Call; arg?: unknown }
   /** The metros near this world, which only their owners build in (world/metroLock.ts): all of them, each time. */
   | { t: 'metros'; regions: MetroRegion[] }
+  /** The friend groups (server/groups.ts), each its members: all of them, each time one changes. */
+  | { t: 'groups'; groups: string[][] }
   /** The server is stopping: save, and say so. */
   | { t: 'stop' };
 

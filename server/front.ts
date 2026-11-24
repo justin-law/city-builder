@@ -15,7 +15,7 @@ import zlib from 'node:zlib';
 import type { AddressInfo } from 'node:net';
 import { WebSocketServer, type WebSocket } from 'ws';
 import type { Command } from '../src/online/commands';
-import type { FromServer, ToServer } from '../src/online/protocol';
+import type { FromServer, GroupInfo, ToServer } from '../src/online/protocol';
 import { energyCost } from '../src/online/shared';
 import { mergedCount, nothingMerged, type Merged } from '../src/online/mergeOwner';
 import { pointsOf, routeEdit } from '../src/online/windowEdit';
@@ -51,6 +51,7 @@ import { moveWorldsToPlane } from './planeMigration';
 import { Registry, seedRegistry, type ShardEntry } from './registry';
 import { Shard } from './shardPool';
 import { Spawns } from './spawn';
+import { GROUP_MAX, Groups, type GroupResult } from './groups';
 import type { TerrainOptions } from './terrain/generate';
 import type { Call, ToWorker } from './shardProtocol';
 import type { ToHost, WorldHost } from './worldHost';
@@ -142,7 +143,9 @@ export async function startFront(o: FrontOptions): Promise<Front> {
   const energy = o.energy ?? new Energy();
   /** The bans (the actions and reports are each city's own: see worldHost.ts). */
   const moderation = new Moderation(DATA);
-  const backups = new Backups(DATA, { files: ['accounts.json', 'settlements.json'], dir: 'accounts-backups' });
+  const backups = new Backups(DATA, { files: ['accounts.json', 'settlements.json', 'groups.json'], dir: 'accounts-backups' });
+  /** Friend groups (groups.ts): every city hears of each change. */
+  const groups = new Groups(path.join(DATA, 'groups.json'));
   /** The places players have named: everybody's, whichever cells they are looking at. */
   const pins = new Pins(DATA);
   const spawns = new Spawns();
@@ -181,7 +184,7 @@ export async function startFront(o: FrontOptions): Promise<Front> {
 
   const newShard = (entry: ShardEntry, awake?: boolean) => new Shard(entry, DATA, {
     energyOff: () => energy.unlimited,
-    people() { const all = accounts.list(); const signed = all.filter((a) => !a.guest); return { signedIn: signed.map((a) => a.id), banned: all.filter((a) => a.banned).map((a) => a.id), names: signed.map((a): [string, string] => [a.id, a.name]), merged: accounts.merged() }; },
+    people() { const all = accounts.list(); const signed = all.filter((a) => !a.guest); return { signedIn: signed.map((a) => a.id), banned: all.filter((a) => a.banned).map((a) => a.id), names: signed.map((a): [string, string] => [a.id, a.name]), merged: accounts.merged(), groups: groups.lists() }; },
     ready(s, map, players) {
       registry.setMap(s.id, map);
       for (const id of players) known.add(id);
@@ -453,6 +456,46 @@ export async function startFront(o: FrontOptions): Promise<Front> {
   /** The city an address names by ?shard=, or the first. */
   const shardOf = (url: URL) => shards.get(url.searchParams.get('shard') ?? registry.first!.id);
   const toAll = (m: ToWorker) => { for (const s of shards.values()) s.post(m); };
+  groups.onChange = () => toAll({ t: 'groups', groups: groups.lists() });
+
+  // ---------------------------------------------------------------- friend groups
+  /** Is this player here: a world line, or a socket to a city? */
+  const online = (id: string) => { for (const l of lines) if (l.id === id) return true; for (const c of conns.values()) if (c.id === id) return true; return false; };
+  /** A player's group as they see it. */
+  function groupInfo(id: string): GroupInfo | null {
+    const g = groups.of(id);
+    return g ? { id: g.id, name: g.name, code: g.code, owner: g.owner, max: GROUP_MAX, members: g.members.map((m) => ({ id: m, name: nameOf(m), online: online(m), guest: accounts.isGuest(m) })) } : null;
+  }
+  /** Tell these players what their group is now, on every socket they have (the message is the whole group: twice does no harm). */
+  function sendGroups(ids: Iterable<string>): void {
+    const want = new Set(ids);
+    if (!want.size) return;
+    const of = new Map<string, FromServer>();
+    const msg = (id: string) => of.get(id) ?? of.set(id, { type: 'group', group: groupInfo(id) }).get(id)!;
+    for (const l of lines) if (want.has(l.id)) raw(l.ws, msg(l.id));
+    for (const c of conns.values()) if (want.has(c.id)) raw(c.ws, msg(c.id));
+  }
+  /** A player has come or gone: their group's online dots. (Only when they came or went altogether, not another city's socket.) */
+  function presence(id: string, was: boolean): void {
+    if (online(id) === was) return;
+    const g = groups.of(id);
+    if (g) sendGroups(g.members.filter((m) => m !== id));
+  }
+  /** A 'group' message from a player. */
+  function groupAct(ws: WebSocket, who: string, m: Extract<ToServer, { type: 'group' }>): void {
+    if (m.act === 'ask') { raw(ws, { type: 'group', group: groupInfo(who) }); return; }
+    const r: GroupResult = m.act === 'create' ? groups.create(who, m.name)
+      : m.act === 'join' ? groups.join(who, m.code)
+      : m.act === 'leave' ? groups.leave(who)
+      : m.act === 'kick' ? groups.kick(who, m.id)
+      : m.act === 'code' ? groups.recode(who)
+      : { ok: false, text: 'No such change.' };
+    raw(ws, { type: 'result', ok: r.ok, text: r.text });
+    if (!r.ok) return;
+    sendGroups(r.touched);
+    if (m.act === 'kick' && typeof m.id === 'string') for (const o of lines) if (o.id === m.id) raw(o.ws, { type: 'result', ok: true, text: `You were removed from ${r.group?.name ?? 'your group'}.` });
+    console.log(`Group: ${nameOf(who)} ${m.act}${r.group ? ` (${r.group.name})` : ''}`);
+  }
 
   const timers = [
     // (each made safe: one that throws, with the disk full say, would end the server from inside its timer)
@@ -609,6 +652,7 @@ export async function startFront(o: FrontOptions): Promise<Front> {
     for (const c of conns.values()) if (c.id === g.id) c.ws.close();
     for (const l of lines) if (l.id === g.id) l.ws.close();
     const moved = pins.moveOwner(g.id, to.id, to.name);
+    sendGroups(groups.merged(g.id, to.id));
     pinsChanged(moved);
     const total = { ...nothingMerged(), places: moved.length };
     await Promise.all([...shards.values()].filter((s) => s.state === 'loading' || s.state === 'ready').map((s) => holding([s.id], async () => {
@@ -960,8 +1004,11 @@ export async function startFront(o: FrontOptions): Promise<Front> {
         const device = typeof m.device === 'string' ? m.device.slice(0, 64) : '';
         if (who.banned || moderation.bannedFrom(ip, device)) { raw(ws, { type: 'banned', why: who.banned?.why ?? 'This device or network is banned from the shared world.' }); ws.close(); return; }
         l = { ws, id: who.id, name: who.name, guest: who.guest, energySent: '', watching: new Set(), ahead: new Set(), undo: [], asked: [] };
+        const was = online(who.id);
         lines.add(l);
         raw(ws, { type: 'welcome', you: who.id, name: who.name, players: [], ...(SHARED ? { rules: 'shared' as const, guest: who.guest } : {}) });
+        raw(ws, { type: 'group', group: groupInfo(who.id) });
+        presence(who.id, was);
         const given = sendEnergy(l, true);
         if (given) raw(ws, given);
         raw(ws, { type: 'pins', all: pins.list() });
@@ -996,6 +1043,7 @@ export async function startFront(o: FrontOptions): Promise<Front> {
       } else if (m.type === 'pinAdd') pinAdd(l, m);
       else if (m.type === 'pinEdit') pinEdit(l, m);
       else if (m.type === 'pinMerge') pinMerge(l, m);
+      else if (m.type === 'group') groupAct(ws, l.id, m);
       else if (m.type === 'placesAsk') {
         const who = l, at = { lat: Number(m.lat), lon: Number(m.lon) };
         if (Number.isFinite(at.lat) && Number.isFinite(at.lon)) carryOn(freshen(at).catch(() => {}).then(() => raw(who.ws, { type: 'placesMap', towns: townsNear(at) })), 'The towns near a place');
@@ -1006,7 +1054,7 @@ export async function startFront(o: FrontOptions): Promise<Front> {
         if (p) carryOn(freshen(p).catch(() => {}).then(() => { const card = placeCard(who, p.id); if (card) raw(who.ws, card); }), 'A place card');
       }
     }));
-    ws.on('close', () => { if (l) lines.delete(l); });
+    ws.on('close', () => { if (l) { lines.delete(l); presence(l.id, true); } });
   }
 
   wss.on('connection', (ws, req) => {
@@ -1036,14 +1084,18 @@ export async function startFront(o: FrontOptions): Promise<Front> {
         // (the city may have gone down since this socket opened: nothing would ever answer)
         if (shard.state !== 'loading' && shard.state !== 'ready') { ws.close(); return; }
         known.add(who.id);
+        const was = online(who.id);
         c = { num: nextConn++, ws, shard, id: who.id, guest: who.guest, energySent: '', slow: false };
         conns.set(c.num, c);
+        // (no group message here: the city's own come first, outlines then welcome; the browser asks for its group after the welcome)
+        presence(who.id, was);
         shard.post({ t: 'connect', conn: c.num, who: { id: who.id, name: who.name, guest: who.guest, packed: m.packed === true }, then: sendEnergy(c, true) });
         return;
       }
       if (!c) return;
       if (m.type === 'view') shard.lastWanted = Date.now();
       if (m.type === 'photo' && disk.over) { raw(ws, { type: 'result', ok: false, text: 'The server\'s disk is nearly full, so no new photos for now.' }); return; }
+      if (m.type === 'group') { groupAct(ws, c.id, m); return; }
       if (m.type === 'cmd') {
         const cost = pay(c, m.cmd);
         if (cost !== null) shard.post({ t: 'msg', conn: c.num, m: { ...m, cost } });
@@ -1052,6 +1104,7 @@ export async function startFront(o: FrontOptions): Promise<Front> {
     ws.on('close', () => {
       if (!c) return;
       conns.delete(c.num);
+      presence(c.id, true);
       shard.lastWanted = Date.now();
       shard.post({ t: 'gone', conn: c.num });
     });
@@ -1076,6 +1129,7 @@ export async function startFront(o: FrontOptions): Promise<Front> {
       const failed = list.filter((_, k) => !saved[k]).map((s) => s.id);
       if (failed.length) console.error(`Stopped without a save from: ${failed.join(', ')}`);
       accounts.flush();
+      groups.flush();
       moderation.save();
       for (const ws of wss.clients) ws.terminate();
       await new Promise((resolve) => server.close(resolve));

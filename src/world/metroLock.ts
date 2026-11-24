@@ -315,11 +315,19 @@ export function alongCurve(c: Cubic, every = 10): V2[] {
 }
 
 /** Who built what near a point (ownWork.ts WorkNear): inside someone else's metro, the land round a player's own work stays theirs. */
-export interface OwnWork { opens(p: V2, who: string, owners: readonly string[]): boolean }
+export interface OwnWork { opens(p: V2, who: string, owners: readonly string[], mates?: ReadonlySet<string>): boolean }
 
 /** The metros where they matter: a world's (its own metres, `toPlane`), or a browser's (the window's). */
 export class MetroLock {
-  constructor(readonly regions: readonly MetroRegion[], private readonly toPlane: (p: V2) => PlanePoint = (p) => p, private readonly admins: ReadonlySet<string> = new Set()) {}
+  /** `mates`: a player's friend group (server/groups.ts): a metro is open to its owners' groupmates as to its owners. */
+  constructor(readonly regions: readonly MetroRegion[], private readonly toPlane: (p: V2) => PlanePoint = (p) => p, private readonly admins: ReadonlySet<string> = new Set(), readonly mates: (who: string) => ReadonlySet<string> = () => new Set()) {}
+
+  /** Does this metro let `who` build anywhere in it: one of its owners, or in a group with one? */
+  opensTo(r: MetroRegion, who: string): boolean {
+    if (r.owners.includes(who)) return true;
+    const m = this.mates(who);
+    return m.size > 0 && r.owners.some((o) => m.has(o));
+  }
 
   /** Is anything locked to this player at all? (Nothing to look at, otherwise.) */
   binds(who: string): boolean { return this.regions.length > 0 && !this.admins.has(who); }
@@ -341,9 +349,9 @@ export class MetroLock {
     for (const p of pts) {
       if (!Number.isFinite(p?.x) || !Number.isFinite(p?.y)) continue;
       const here = this.at(p);
-      if (!here.length || here.some((r) => r.owners.includes(who))) continue;
+      if (!here.length || here.some((r) => this.opensTo(r, who))) continue;
       if (near === undefined) near = (work as () => OwnWork | null)();
-      if (near && here.every((r) => near!.opens(p, who, r.owners))) continue;
+      if (near && here.every((r) => near!.opens(p, who, r.owners, this.mates(who)))) continue;
       return here[0];
     }
     return null;

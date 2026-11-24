@@ -405,9 +405,19 @@ function comesUp(net: RoadNetwork, c: Cubic): boolean {
  */
 export function mayClear(w: World, owner: string | undefined, who: string): boolean {
   if (!owner) return false;
-  if (owner === who) return true;
+  if (ownWork(w, owner, who)) return true;
   const p = w.plots ?? clientRules;
   return !p.actorGuest && p.isGuest(owner);
+}
+
+/**
+ * Is what `owner` made as good as `who`'s own: theirs, or a friend's in their group (server/groups.ts)? A group builds together:
+ * each may bulldoze, change and build on what the others made, as on their own. (What they make still has their own name on it.)
+ * Every "is it theirs" in the shared rules asks this, never `owner === who`.
+ */
+export function ownWork(w: World, owner: string | undefined, who: string): boolean {
+  if (!owner) return false;
+  return owner === who || (w.plots ?? clientRules).mates(who).has(owner);
 }
 
 /**
@@ -430,6 +440,9 @@ export const clientRules = {
   actorGuest: false,
   guests: new Set<string>(),
   isGuest(id: string): boolean { return this.guests.has(id); },
+  /** This player's friend group (the 'group' message), themselves too; the browser asks only about its own player. */
+  friends: new Set<string>() as ReadonlySet<string>,
+  mates(_id: string): ReadonlySet<string> { return this.friends; },
 };
 
 /**
@@ -437,7 +450,7 @@ export const clientRules = {
  * for a signed-in player, gives way as it would to their bulldozer (see mayClear); their own does not.
  */
 export function keptInWay(w: World, bs: Building[], who: string): string | null {
-  return handPlacedInWay(bs.filter((b) => { const o = buildingOwner(w, b); return o === who || !mayClear(w, o, who); }));
+  return handPlacedInWay(bs.filter((b) => { const o = buildingOwner(w, b); return ownWork(w, o, who) || !mayClear(w, o, who); }));
 }
 
 /**
@@ -456,9 +469,12 @@ export function markHandPlaced(w: World): number {
   return n;
 }
 
-/** Is this building `who`'s to bulldoze? Placed by them, or grown on frontage they zoned (or on their own road). */
+/**
+ * Is this building `who`'s to bulldoze? Placed by them, or grown on frontage they zoned (or on their own road); or the same by a
+ * friend in their group (ownWork).
+ */
 export function ownsBuilding(w: World, b: Building, who: string): boolean {
-  return buildingOwner(w, b) === who;
+  return ownWork(w, buildingOwner(w, b), who);
 }
 
 /**
@@ -468,7 +484,7 @@ export function ownsBuilding(w: World, b: Building, who: string): boolean {
 export function lineLock(w: World, r: BusRoute, who: string): string | null {
   if (mayClear(w, r.owner, who)) return null;
   if (!r.owner) return 'This line was here from the start: nobody may change it.';
-  return w.plots?.isGuest(r.owner) ? "A guest opened this line. Sign in to change a guest's line." : 'Only the player who opened this line can change it.';
+  return w.plots?.isGuest(r.owner) ? "A guest opened this line. Sign in to change a guest's line." : 'Only the player who opened this line (or a friend in their group) can change it.';
 }
 
 /**
@@ -736,7 +752,7 @@ function applyHere(w: World, cmd: Command, who: string, now: number): Result {
       const hit = net.nearestSeg(cmd.p, 4, (s) => !s.tunnel);
       if (!hit) return no(net.nearestSeg(cmd.p, 4) ? 'That is a tunnel, below the ground: tap Lower to take the bulldozer underground.' : 'Nothing to bulldoze there.');
       if (!mayClearRoad(w, hit.seg.owner, who)) return no(hit.seg.owner ? 'Someone else built that road. In the shared world you bulldoze only your own work (and, signed in, a guest\'s).' : MAP_ROAD_GUEST);
-      const locked = metroKeeps(w, [cmd.p], who, hit.seg.owner === who);
+      const locked = metroKeeps(w, [cmd.p], who, ownWork(w, hit.seg.owner, who));
       if (locked) return no(locked);
       // (a road with somebody else's buildings along it stays: taking it away would cut them off)
       const theirs = [...w.buildings.values()].find((o) => o.access?.seg === hit.seg.id && !mayClearBuilding(w, o, who));
@@ -930,7 +946,7 @@ function applyHere(w: World, cmd: Command, who: string, now: number): Result {
       if (!s?.bridge) return no('No bridge to rebuild there.');
       if (!known(BRIDGES, cmd.style)) return no('No such bridge.');
       const pieces = w.bridgeCrossing(s.id), name = BRIDGES[cmd.style].name.toLowerCase();
-      if (pieces.some((p) => p.owner !== who)) return no('Someone else built that bridge: only the player who built a bridge can rebuild it.');
+      if (pieces.some((p) => !ownWork(w, p.owner, who))) return no('Someone else built that bridge: only the player who built a bridge (or a friend in their group) can rebuild it.');
       if (s.bridge === cmd.style) return no(`It is a ${name} bridge already.`);
       const was = w.restyleCrossing(pieces, cmd.style);
       return yes(`Rebuilt as a ${name} bridge.`, () => {

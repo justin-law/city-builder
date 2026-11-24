@@ -10,6 +10,17 @@ Single-player with every tool lives at **/advanced**.
 - **Your own work only.** You bulldoze, rezone, widen or re-junction only what you made; signed in, you may change anything a guest made (bulldoze, rezone, widen, build over or through it), while guests can't touch anyone else's work. A guest's work stays a guest's after the account is forgotten (`forgotten` in accounts.json), and the server tells browsers who is a guest (`guests` message) so previews match its checks. You can join or cross
   someone else's road, and zone an empty side of it. Roads from the start of the map can't be removed.
   Wrecking other people's builds waits until moderation has been tried for a while.
+- **Friend groups** (`server/groups.ts`, the ☰ menu's Friend group page, `src/ui/groupView.ts`; 2026-11-24). Friends in a group build
+  together: each may bulldoze, rezone, widen, re-junction, restyle, rename and run the lines of what the others made, as their own,
+  and a metro is open to its owners' groupmates. Every ownership check in `src/online/shared.ts` asks `ownWork(w, owner, who)` (own,
+  or a groupmate's: `Plots.mates` on the server, `clientRules.friends` in the browser), never `owner === who`. What a member builds
+  still carries their own name (moderation and rollback stay per account) and undo stays each player's own. One group per player,
+  up to 12; whoever starts it owns it (remove members, new invite code); the owner leaving hands it to the longest-standing member,
+  the last to leave ends it. Join by a 6-letter invite code (no 0/O/1/I; ten wrong tries a minute at most); guests may join, and a
+  guest who signs in to an account hands it their place. The front keeps the groups for every city in `groups.json` beside
+  accounts.json (backed up with it), sends each city the member lists (`People.groups`, the `groups` worker message), and each
+  player their group (`group` message: on joining, whenever it changes, and when a member comes or goes). Asked with the `group`
+  message (`ask`, `create`, `join`, `leave`, `kick`, `code`).
 - **A metro is its owners'** (`src/world/metroLock.ts`, Justin's call 2026-11-11). Once a named town has grown into
   an urban area (see Towns in docs/SEAMLESS.md), its metro is kept for the players whose pins name the towns in it, if they are signed in to an account (a guest's town is anyone's, and a guest with a pin in a signed-in player's metro is kept out of it like any guest; making an account or signing in with the guest's work brings the protection; Justin's call 2026-11-13):
   nobody else builds, zones, places, plants, shapes the ground or changes a road anywhere inside it, and a road from

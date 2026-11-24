@@ -129,6 +129,9 @@ export const INFLUENCE = { start: 30, perHour: 3, plot: 25, classFactor: { core:
  */
 export const MONEY = { start: 2_000_000, pace: 40, idleSeconds: 15 * 60 };
 
+/** Nobody: the groupmates of a player in no friend group. */
+export const NO_MATES: ReadonlySet<string> = new Set();
+
 export class Plots {
   /** The player the rules are being asked for. */
   me = 'local';
@@ -143,6 +146,11 @@ export class Plots {
    */
   actorGuest = false;
   isGuest: (id: string) => boolean = () => false;
+  /**
+   * The shared world's friend groups (server/groups.ts): the players in this player's group, themselves too (empty if in none).
+   * What a groupmate made is as good as their own to change (shared.ts ownWork). The front says, as it does for guests.
+   */
+  mates: (id: string) => ReadonlySet<string> = () => NO_MATES;
   /** Who holds each plot, and each player's influence. */
   owner = new Map<number, string>();
   /** Bumped whenever a plot changes hands (caches of who holds what key on it). */

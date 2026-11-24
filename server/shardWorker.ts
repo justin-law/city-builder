@@ -62,7 +62,7 @@ step('water in');
 /** What the accounts say about players: from the front, which tells us when it changes. */
 const rules = peopleRules(people);
 const host = createWorldHost({
-  isGuest: rules.isGuest, isBanned: rules.isBanned, currentNames: people.names, merged: people.merged,
+  isGuest: rules.isGuest, isBanned: rules.isBanned, mates: rules.mates, currentNames: people.names, merged: people.merged,
   dataDir: dir, map: entry.map, first, moderation: new Moderation(dir), energyOff,
   refund: (id, n) => post({ t: 'refund', id, n }),
   overviewWritten: () => post({ t: 'overview' }),
@@ -164,6 +164,7 @@ function onMessage(m: ToWorker): void {
       rules.person(m.id, m.guest, m.banned);
       break;
     case 'metros': host.metros(m.regions); break;
+    case 'groups': rules.groups(m.groups); break;
     case 'call':
       try { post({ t: 'reply', call: m.call, ok: true, value: answer(m.what, m.arg) }); }
       catch (e) { post({ t: 'reply', call: m.call, ok: false, value: e instanceof Error ? e.message : String(e) }); }

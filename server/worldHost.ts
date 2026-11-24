@@ -32,7 +32,7 @@ import { junctionInfo, occupancies, parkedIn, segVolumes, signalLights, type Hea
 import { fleetOf, N_FLEETS } from '../src/sim/fleets';
 import { TrafficSim } from '../src/sim/traffic';
 import type { Looker } from '../src/sim/unseenTraffic';
-import { MONEY, PLOT, splitAtPlotBorders } from '../src/world/plots';
+import { MONEY, NO_MATES, PLOT, splitAtPlotBorders } from '../src/world/plots';
 import { AMENITIES, PERKS, type RegionBooks } from '../src/world/living';
 import { densityGrid, densityPeople } from '../src/world/density';
 import { census } from '../src/world/growth';
@@ -60,7 +60,7 @@ import type { NetSnapshot } from '../src/net/network';
 import { centreOf, type Building, type BuildingKind } from '../src/world/buildings';
 import { ZONING_RULES } from '../src/world/rules';
 import { ONLINE_UNLOCKS } from '../src/world/unlocks';
-import { buildingOwner, DabBudget, homeHappiness, lineAt, plantInfo, lineInfo, markHandPlaced, mayClearBuilding, mayClearRoad, ownsBuilding } from '../src/online/shared';
+import { buildingOwner, DabBudget, homeHappiness, lineAt, plantInfo, lineInfo, markHandPlaced, mayClearBuilding, mayClearRoad, ownsBuilding, ownWork } from '../src/online/shared';
 import { creditOf, playerStats, topStats, type PlayerStat } from '../src/online/playerStats';
 import { Photos } from './photos';
 import { serverLog } from './admin';
@@ -138,6 +138,8 @@ export interface HostOptions {
   /** What the accounts say about a player: the front's to know. */
   isGuest(id: string): boolean;
   isBanned(id: string): boolean;
+  /** Everyone in this player's friend group, themselves too (server/groups.ts): the front's to know. */
+  mates?(id: string): ReadonlySet<string>;
   /** A tick took over a second: the line the log was (or would have been) given, for the front to keep the last few of. */
   slowTick?(line: string): void;
 }
@@ -264,6 +266,7 @@ export function createWorldHost(o: HostOptions) {
   plots.sharedWorld = SHARED;
   world.growth.boom = SHARED; // the shared world is a sandbox: every zone is wanted, all the time
   plots.isGuest = o.isGuest;
+  plots.mates = (id) => o.mates?.(id) ?? NO_MATES;
   const treasury = new Treasury(world);
   fs.mkdirSync(DATA, { recursive: true });
   const moderation = o.moderation;
@@ -1224,15 +1227,15 @@ export function createWorldHost(o: HostOptions) {
     const byId = (id: number | null) => (id === null ? undefined : world.routes.find((o) => o.id === id));
     const b = line !== undefined ? undefined : world.buildingAt(p);
     const rt = byId(line ?? null) ?? (b ? undefined : lineAt(world, p) ?? byId(sim.pickLine(x, y)));
-    if (rt) return { what: rt.name, kind: 'line', by: rt.owner ? nameOf(rt.owner) : undefined, mine: rt.owner === me, guest: !!rt.owner && o.isGuest(rt.owner), line: lineInfo(world, rt, me), history };
+    if (rt) return { what: rt.name, kind: 'line', by: rt.owner ? nameOf(rt.owner) : undefined, mine: ownWork(world, rt.owner, me), ...(rt.owner && rt.owner !== me && ownWork(world, rt.owner, me) ? { friend: true } : {}), guest: !!rt.owner && o.isGuest(rt.owner), line: lineInfo(world, rt, me), history };
     if (b) {
       const by = buildingOwner(world, b), usual = b.sign?.text ?? KINDS[b.kind].name;
-      return { what: b.name ?? usual, ...(b.name ? { usual } : {}), kind: 'building', by: by ? nameOf(by) : undefined, made: b.made, mine: ownsBuilding(world, b, me), bulldoze: mayClearBuilding(world, b, me), guest: !!by && o.isGuest(by), detail: b.households ? `${b.households} household${b.households === 1 ? '' : 's'}` : b.jobs ? `${b.jobs} jobs` : undefined, ...homeHappiness(world, b), ...plantInfo(world, b, me), history };
+      return { what: b.name ?? usual, ...(b.name ? { usual } : {}), kind: 'building', by: by ? nameOf(by) : undefined, made: b.made, mine: ownsBuilding(world, b, me), ...(by && by !== me && ownWork(world, by, me) ? { friend: true } : {}), bulldoze: mayClearBuilding(world, b, me), guest: !!by && o.isGuest(by), detail: b.households ? `${b.households} household${b.households === 1 ? '' : 's'}` : b.jobs ? `${b.jobs} jobs` : undefined, ...homeHappiness(world, b), ...plantInfo(world, b, me), history };
     }
     const hit = world.net.nearestSeg(p, 8);
     if (hit) {
       const s = hit.seg, t = ROAD_TYPES[s.type];
-      return { what: t.name, kind: 'road', by: s.owner ? nameOf(s.owner) : undefined, made: s.made, mine: s.owner === me, bulldoze: mayClearRoad(world, s.owner, me), guest: !!s.owner && o.isGuest(s.owner), detail: `${s.lanes} lane${s.lanes === 1 ? '' : 's'}${t.oneWay || s.oneWay ? ' one way' : ' each way'}`, ...(s.bridge ? { bridge: { seg: s.id, style: s.bridge } } : {}), history };
+      return { what: t.name, kind: 'road', by: s.owner ? nameOf(s.owner) : undefined, made: s.made, mine: ownWork(world, s.owner, me), ...(s.owner && s.owner !== me && ownWork(world, s.owner, me) ? { friend: true } : {}), bulldoze: mayClearRoad(world, s.owner, me), guest: !!s.owner && o.isGuest(s.owner), detail: `${s.lanes} lane${s.lanes === 1 ? '' : 's'}${t.oneWay || s.oneWay ? ' one way' : ' each way'}`, ...(s.bridge ? { bridge: { seg: s.id, style: s.bridge } } : {}), history };
     }
     return { what: 'Empty land', kind: 'ground', history };
   }
@@ -1542,7 +1545,7 @@ export function createWorldHost(o: HostOptions) {
     /** The metros near this world, from the front: only their owners build in them (applyShared). */
     metros(regions: MetroRegion[]): void {
       const c = o.map.cell ? planeCell(o.map.cell.row, o.map.cell.col) : null;
-      world.metroLock = c && regions.length ? new MetroLock(regions, (p) => cellToPlane(c, p), METRO_ADMINS) : null;
+      world.metroLock = c && regions.length ? new MetroLock(regions, (p) => cellToPlane(c, p), METRO_ADMINS, plots.mates) : null;
     },
     connect, message, disconnect, upgraded, merge, prepare, commit, abort, undoEdit, reconcile, adopt: (p: CellPieces) => { const n = adoptPieces(world, p); if (n) { world.commit(); save(); } return n; }, save: saveNow, saveFile: admin.saveFile, state: admin.state, act: admin.act, debug: debugReport,
     /**
