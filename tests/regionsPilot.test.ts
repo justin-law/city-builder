@@ -55,10 +55,11 @@ describe('the pilot regions: Nordic and the Mediterranean', () => {
   it('a regional building costs about what its kind did: within a fifth up close', () => {
     for (const region of ['nordic', 'mediterranean']) {
       forceRegion(null);
-      const global = Object.fromEntries((['house', 'rowhouse', 'walkup', 'apartments', 'storefront'] as const).map((k) => [k, mean(many(k, 60).map(tris))]));
+      // (apartments: against the period blocks, as when the region's was drawn; sampled more, since the apartment variety pass shares the picks)
+    const global = Object.fromEntries((['house', 'rowhouse', 'walkup', 'apartments', 'storefront'] as const).map((k) => [k, mean(many(k, k === 'apartments' ? 150 : 60).filter((b) => k !== 'apartments' || styleKey(b) === 'period').map(tris))]));
       forceRegion(region);
       for (const kind of ['house', 'rowhouse', 'walkup', 'apartments', 'storefront'] as const) {
-        const local = many(kind, 60).filter((b) => styleKey(b)?.startsWith(region === 'nordic' ? 'nordic' : 'med') || styleKey(b) === 'whiteCube');
+        const local = many(kind, kind === 'apartments' ? 150 : 60).filter((b) => styleKey(b)?.startsWith(region === 'nordic' ? 'nordic' : 'med') || styleKey(b) === 'whiteCube');
         expect(mean(local.map(tris)), `${region} ${kind}`).toBeLessThan(global[kind] * 1.2);
       }
     }

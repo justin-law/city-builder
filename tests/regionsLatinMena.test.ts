@@ -73,12 +73,13 @@ describe('Latin America, and the Middle East and North Africa', () => {
   it('each costs about what its kind did: within a fifth up close', () => {
     forceRegion(null);
     const kinds = ['house', 'rowhouse', 'walkup', 'apartments', 'storefront'] as const;
-    const global = Object.fromEntries(kinds.map((k) => [k, mean(many(k, 60).map(tris))]));
+    // (apartments: against the period blocks, as when the region's was drawn; sampled more, since the apartment variety pass shares the picks)
+    const global = Object.fromEntries(kinds.map((k) => [k, mean(many(k, k === 'apartments' ? 150 : 60).filter((b) => k !== 'apartments' || styleKey(b) === 'period').map(tris))]));
     for (const region of ['latinAmerica', 'mena'] as const) {
       forceRegion(region);
       const mine = region === 'mena' ? ['courtyardHouse', 'menaRow', 'menaWalkup', 'menaBlock', 'menaFront'] : ['latinHouse', 'latinRow', 'latinWalkup', 'latinBlock', 'latinFront'];
       for (const kind of kinds) {
-        const local = many(kind, 60).filter((b) => mine.includes(styleKey(b) ?? ''));
+        const local = many(kind, kind === 'apartments' ? 150 : 60).filter((b) => mine.includes(styleKey(b) ?? ''));
         expect(local.length, `${region} ${kind}`).toBeGreaterThan(20);
         expect(mean(local.map(tris)), `${region} ${kind}`).toBeLessThan(global[kind] * 1.2);
       }

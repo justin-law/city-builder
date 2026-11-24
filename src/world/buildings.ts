@@ -21,6 +21,7 @@ import { neCourt, neHouse } from './layouts/northeast';
 import { seaCondo, seaCorridor, seaShopFlats, seaTower } from './layouts/seAsia';
 import { regionalWork, workStyle } from './layouts/regionalWork';
 import { regionalSign } from './layouts/regionalNames';
+import { APARTMENT_STYLES } from './layouts/apartments';
 import { apartmentSlab, britishSemi, britishTerrace, europeanBlock, germanHouse, japanHouse, medHouse, nordicHouse, africaHouse, AFRICA_WALLS, chinaHouse, chinaTowers, easternHouse, panelBlock, OZ_WEATHERBOARD, queenslander, redBungalow, SEA_PAINT, stiltHouse, linkHouse, concreteBlock, courtyardHouse, SOUTH_ASIA_PAINT, southAsiaHouse, gardenCourt, LATAM_FLATS, latinHouse, MENA_WALLS, puebloHouse, ranchHouse, regionalize, sunStrip, westernHouse, whiteCube } from './layouts/regional';
 export { bayLength, landfillDocks } from './layouts/civic';
 export { terminalDocks } from './layouts/outskirts';
@@ -661,6 +662,10 @@ function apartmentLayout(b: Building, rnd: () => number): void {
   if (sea === 'seaCondo') { seaCondo(b, rnd); return; }
   if (sea === 'seaCorridor') { seaCorridor(b, rnd); return; }
   if (sea === 'seaShopFlats') { seaShopFlats(b, rnd); return; }
+  // (the apartment variety pass, 24 November: Deco, glass, courtyard blocks, mid-century, stucco, Japan's and Korea's, slabs on pilotis,
+  // Second Empire brick: see layouts/apartments.ts)
+  const more = sea ? APARTMENT_STYLES[sea] : undefined;
+  if (more) { more(b, rnd, towerScale); return; }
   // (in the pilot regions, a European city block: see layouts/regional.ts; not when a downtown asks for a period's. A regional block is
   // picked only at the sizes it fits (regions.ts): most come small and large too, since the variety check of 22 November)
   const regional = styleKey(b);

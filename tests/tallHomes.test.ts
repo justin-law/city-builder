@@ -32,7 +32,7 @@ describe('residential skyscrapers', () => {
       expect(b.households).toBeGreaterThan(80);
       expect(b.jobs).toBe(0);
       // A balcony on the floors (flats, not offices), and the tower inside its lot, tight to it: no lawn, no garden.
-      expect(b.blocks.filter((k) => k.plain && k.d === 1.2 && k.h < 0.3).length).toBeGreaterThan(24);
+      expect(b.blocks.filter((k) => k.plain && (k.d === 1.2 || k.d === 1.3) && k.h <= 1).length).toBeGreaterThan(20); // (slabs, or the glass tower's railed balconies)
       expect(b.trees ?? []).toEqual([]);
       for (const k of b.blocks) {
         expect(Math.abs(k.u) + k.w / 2).toBeLessThanOrEqual(b.w / 2);

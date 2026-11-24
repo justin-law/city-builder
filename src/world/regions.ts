@@ -299,6 +299,21 @@ STYLES.push(
 // Offices built to the street (the real-places audit, 23 November): beside the shared campus, in every region outside North America; most
 // often where cities are densest (layouts/regionalWork.ts streetOffice).
 STYLES.push({ id: 187, kind: 'office', key: 'streetOffice', regions: Object.fromEntries(WORK_REGIONS.map((r) => [r, ['japanKorea', 'china', 'westernEurope', 'centralEurope', 'mediterranean', 'easternEurope', 'southeastAsia', 'mena', 'southAsia'].includes(r) ? 1.5 : 1])) });
+// More apartment buildings (the apartment variety pass, 24 November: layouts/apartments.ts). '*' is North America's share beside the
+// nine periods (the global set: elsewhere only the region's own are built); a region's weight sits beside its own block's 1. None on
+// Manhattan (keptOut: it keeps the buildings it was designed with).
+const notTall = (b: Building) => b.size !== 'tall' && !keptOut(b), cityBlock = (b: Building) => ((b.size ?? 'medium') === 'medium' || b.size === 'large') && !keptOut(b);
+const EVERY_REGION = (w: number) => Object.fromEntries(WORK_REGIONS.map((r) => [r, w]));
+STYLES.push(
+  { id: 188, kind: 'apartments', key: 'artDeco', regions: { '*': 0.2, latinAmerica: 0.5, mena: 0.35, southAsia: 0.45, oceania: 0.35, britishIsles: 0.25, mediterranean: 0.2 }, fits: notTall },
+  { id: 189, kind: 'apartments', key: 'glassFlats', regions: { '*': 0.2, ...EVERY_REGION(0.45) }, fits: (b) => !keptOut(b) },
+  { id: 190, kind: 'apartments', key: 'perimeterBlock', regions: { westernEurope: 0.7, centralEurope: 0.9, nordic: 0.8, easternEurope: 0.9, britishIsles: 0.3, mediterranean: 0.6, china: 0.2 }, fits: cityBlock },
+  { id: 191, kind: 'apartments', key: 'midCentury', regions: { '*': 0.2, latinAmerica: 0.6, mediterranean: 0.4, easternEurope: 0.35, mena: 0.4, subSaharan: 0.6, oceania: 0.5, southAsia: 0.35, westernEurope: 0.3, nordic: 0.35, centralEurope: 0.3 }, fits: notTall },
+  { id: 192, kind: 'apartments', key: 'stuccoBlock', regions: { sunBelt: 0.8, mediterranean: 0.8, latinAmerica: 0.5, mena: 0.4 }, fits: notTall },
+  { id: 193, kind: 'apartments', key: 'japanMansion', regions: { japanKorea: 1.2, china: 0.3 }, fits: notTall },
+  { id: 194, kind: 'apartments', key: 'pilotisSlab', regions: { '*': 0.08, westernEurope: 0.45, centralEurope: 0.35, easternEurope: 0.5, britishIsles: 0.45, nordic: 0.3, latinAmerica: 0.3, mena: 0.2 }, fits: cityBlock },
+  { id: 195, kind: 'apartments', key: 'brickMansard', regions: { '*': 0.15, usNortheast: 0.5, britishIsles: 0.6, centralEurope: 0.25, easternEurope: 0.2 }, fits: (b) => (b.size === 'small' || (b.size ?? 'medium') === 'medium') && !keptOut(b) },
+);
 
 /** Out past the inner ring, where a town gives way to villages and fields. */
 const outskirts = (b: Building): boolean => Math.hypot(b.ox + b.vx * b.d / 2 - DOWNTOWN.x, b.oy + b.vy * b.d / 2 - DOWNTOWN.y) > RINGS.inner;

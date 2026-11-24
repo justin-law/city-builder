@@ -200,7 +200,7 @@ function blockChecks(b: Building, base: Omit<Hit, 'check' | 'detail'>): void {
 
 // ---- the sweep
 
-const kinds = Object.keys(KINDS) as BuildingKind[];
+const kinds = (process.env.KIND ? process.env.KIND.split(",") : Object.keys(KINDS)) as BuildingKind[]; // (KIND=apartments,tower: only those)
 const regions: (string | null)[] = [null, ...REGIONS.map((r) => r.key)];
 
 const STYLED = new Set<BuildingKind>(['house', 'rowhouse', 'walkup', 'apartments', 'storefront', 'strip']);
