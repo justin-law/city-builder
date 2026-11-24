@@ -19,7 +19,7 @@ import { isFoliageKind, removeFoliage, type FoliageKind } from '../world/foliage
 import { Districts, POLICIES, type PolicyId } from '../world/districts';
 import type { World } from '../world/world';
 import { modelName, sizeCost, SIZES, sizesOf, type SizeId } from '../world/sizes';
-import { applyShared } from './shared';
+import { applyShared, isWholeRoad, wholeOf } from './shared';
 import { clearTunnels } from './tunnelClear';
 import { watchUpgrade } from './roadUndo';
 import { surface } from '../world/overlaps';
@@ -39,7 +39,9 @@ export type Command =
     /** The shared world, a highway: ramps where it crosses roads and highways, or bridge only (online/junctions.ts) */ ramps?: RampChoice }
   | { t: 'bulldoze'; p: V2;
     /** The bulldozer underground: only tunnels, whatever stands above them (online/tunnelClear.ts) */ under?: boolean;
-    /** With `under`: the parts of tunnels inside this outline on the map, not all of the one at `p` */ area?: V2[] }
+    /** With `under`: the parts of tunnels inside this outline on the map, not all of the one at `p` */ area?: V2[];
+    /** A box dragged over roads: the road at `p` with these ends (and decks) goes, all of it, not a stretch of whatever is nearest (shared.ts isWholeRoad) */
+    whole?: { a: V2; b: V2; la?: number; lb?: number } }
   | { t: 'zone'; p: V2; zone: ZoneId | null }
   | { t: 'place'; kind: BuildingKind; p: V2; seed?: number; size?: SizeId }
   | { t: 'subdivide'; p: V2 }
@@ -237,9 +239,12 @@ export function applyCommand(w: World, cmd: Command): Result {
         const r = clearTunnels(w, cmd.p, cmd.area, (s) => s.owner === plots.me);
         return 'refused' in r ? no(r.refused) : yes(r.text, r.undo);
       }
-      const b = w.buildingAt(cmd.p);
-      const hit = b ? null : net.nearestSeg(cmd.p, 4, (s) => !s.tunnel);
-      const span = hit ? w.bulldozeSpan(hit.seg, hit.t) : null;
+      // (a box names the road it lit by its ends, and takes all of it: see shared.ts isWholeRoad)
+      const whole = cmd.whole === undefined ? null : wholeOf(cmd);
+      if (cmd.whole !== undefined && !whole) return no('Nothing to bulldoze there.');
+      const b = whole ? null : w.buildingAt(cmd.p);
+      const hit = b ? null : net.nearestSeg(cmd.p, 4, (s) => !s.tunnel && (!whole || isWholeRoad(net, s, whole)));
+      const span: [number, number] | null = hit ? (whole ? [0, 1] : w.bulldozeSpan(hit.seg, hit.t)) : null;
       const at = b ? centreOf(b) : hit && span ? net.pointAt(hit.seg, (span[0] + span[1]) / 2) : null;
       if (!at) return no('Nothing to bulldoze there.');
       // (what may be placed by hand never costs more to clear than to build: a park you put down is not bought back at a developer's price)
@@ -249,7 +254,7 @@ export function applyCommand(w: World, cmd: Command): Result {
       const err = mine ? null : (hit && plots.shared(at) ? SHARED_ROAD_LOCKED : null) ?? plots.landError(at) ?? short(cost) ?? plots.downtownFee(at);
       if (err) return no(err);
       if (!b) {
-        const piece = w.bulldozePiece(hit!.seg, hit!.t), len = cubicLength(net.cubic(piece));
+        const piece = whole ? hit!.seg : w.bulldozePiece(hit!.seg, hit!.t), len = cubicLength(net.cubic(piece));
         net.removeSeg(piece.id);
         return yes(span![0] > 0 || span![1] < 1 ? `${Math.round(len)} m of road removed. Click again for more.` : 'Road removed.');
       }

@@ -10,6 +10,7 @@ import { dabWeight, lineVehicles, mayClearRoad, mayZone, plantBlocked, SCULPT, s
 import { strengthOf } from '../world/brush';
 import * as THREE from 'three';
 import { LEVEL_H, LEVEL_NAMES, MAX_LEVEL } from '../config';
+import { boxBulldoze, payDowntown, wholeRoadCommand, type BoxBulldoze } from './boxBulldoze';
 import { bendRoad, carryOnAt, type BendMode } from './roadBend';
 import { bez, closest, cubicLength, minRadius, offsetCubic, quadToCubic, smoothstep, split, straight, tangent, type Cubic, type V2 } from '../net/geometry';
 import type { RNode, RSeg } from '../net/network';
@@ -757,17 +758,25 @@ export class Tools {
     return out;
   }
 
-  /** What the tool in hand would take in the box: buildings (by their middle), roads (whole, both ends inside), junctions. */
-  private areaTargets(b: Box): { buildings: Building[]; segs: RSeg[]; nodes: RNode[] } {
-    const w = this.world, net = w.net, at = (n: RNode) => this.inBox(b, n, Math.max(0, n.level) * LEVEL_H);
+  /**
+   * What the tool in hand would take in the box: buildings (by their middle), roads (whole, both ends inside), junctions.
+   * The bulldozer's is the one answer for both the box lit while dragging and what goes when it is let go (boxBulldoze.ts):
+   * what would only be refused is left out (`refused` says why), so that what is lit is exactly what goes.
+   */
+  private areaTargets(b: Box): BoxBulldoze & { nodes: RNode[] } {
+    const net = this.world.net;
     this.view.camera.updateMatrixWorld(); // (as the screen shows it, even before the next frame is drawn)
-    if (this.tool === 'bulldoze') return {
-      buildings: [...w.buildings.values()].filter((x) => this.inBox(b, centreOf(x))),
-      segs: [...net.segs.values()].filter((s) => !s.tunnel && at(net.nodes.get(s.a)!) && at(net.nodes.get(s.b)!)), // (a tunnel is the bulldozer underground's)
-      nodes: [],
-    };
-    return { buildings: [], segs: [], nodes: [...net.nodes.values()].filter((n) => net.segsAt(n.id).length >= 3 && !net.segsAt(n.id).some((s) => s.type === 'ring') && at(n)) };
+    if (this.tool === 'bulldoze') return { ...boxBulldoze(this.world, (p, h) => this.inBox(b, p, h), { shared: this.sharedWho(), lockedAt: this.lockedAt }), nodes: [] };
+    return { buildings: [], segs: [], refused: [], nodes: [...net.nodes.values()].filter((n) => net.segsAt(n.id).length >= 3 && !net.segsAt(n.id).some((s) => s.type === 'ring') && this.inBox(b, n, Math.max(0, n.level) * LEVEL_H)) };
   }
+
+  /** In the shared world, who is playing (whose rules a preview goes by); elsewhere null. */
+  private sharedWho(): string | null {
+    return this.remote && this.sculptBatch ? this.player?.() ?? this.world.plots?.me ?? '' : null;
+  }
+
+  /** The shared world: why a metro keeps this player from building at p, or null (sharedShell.ts sets it from the plane's metros). */
+  lockedAt: ((p: V2) => string | null) | null = null;
 
   private previewArea(b: Box): void {
     const net = this.world.net;
@@ -809,22 +818,20 @@ export class Tools {
       return;
     }
     if (this.digging) { this.digBox(b); return; }
-    const t = this.areaTargets(b), w = this.world, net = w.net;
-    // Bulldoze: everything in the box. Online, the server takes each piece in turn (and checks each).
+    // Bulldoze: everything lit in the box (areaTargets: the same answer the preview drew), and nothing else.
+    const t = this.areaTargets(b), w = this.world, net = w.net, { buildings, segs, refused } = t;
+    if (!buildings.length && !segs.length) { this.ev.onMessage(refused[0] ?? 'Nothing in the box to bulldoze.', true); return; }
+    // Online, the server takes each piece in turn (and checks each): each road named by its ends, to go whole, as lit
+    // (a click's point would take only a stretch of a long road, or the road nearest it: a ramp or a deck over it).
     if (this.remote) {
-      if (!t.buildings.length && !t.segs.length) { this.ev.onMessage('Nothing in the box to bulldoze.', true); return; }
-      for (const x of t.buildings) this.sendClearBuilding(x, centreOf(x), this.remote);
-      for (const s of t.segs) this.sendClearRoad(s, 0.5, net.pointAt(s, 0.5), this.remote);
+      for (const x of buildings) this.sendClearBuilding(x, centreOf(x), this.remote);
+      for (const s of segs) this.sendClearWhole(s, this.remote);
       return;
     }
-    const plots = w.plots, why = (p: V2, road: boolean) => (plots ? (road && plots.shared(p) ? SHARED_ROAD_LOCKED : null) ?? plots.landError(p) ?? plots.downtownFee(p) : null);
-    const refused: string[] = [];
-    const buildings = t.buildings.filter((x) => { const e = why(centreOf(x), false); if (e) refused.push(e); return !e; });
-    const segs = t.segs.filter((s) => { const e = why(net.pointAt(s, 0.5), true); if (e) refused.push(e); return !e; });
-    if (!buildings.length && !segs.length) { this.ev.onMessage(refused[0] ?? 'Nothing in the box to bulldoze.', true); return; }
     const price = this.clearCost(buildings);
     const err = buildings.length ? this.clearAndPay(buildings) : null;
     if (err) { this.ev.onMessage(err, true); return; }
+    payDowntown(w, t); // (downtown's influence, paid now that it has all gone: boxBulldoze lit only as much as there is to pay with)
     let metres = 0;
     for (const s of segs) { metres += cubicLength(net.cubic(s)); net.removeSeg(s.id); }
     w.commit();
@@ -2099,6 +2106,13 @@ export class Tools {
     if (this.clicks.roadGoing(s.id, t)) return;
     this.clicks.add({ kind: 'road', seg: s.id, span: this.world.bulldozeSpan(s, t), was: segState(s) });
     send({ t: 'bulldoze', p: at });
+  }
+
+  /** A box's road: all of this one, named by its ends (shared.ts isWholeRoad), so the server takes what the box lit. */
+  private sendClearWhole(s: RSeg, send: NonNullable<Tools['remote']>): void {
+    if (this.clicks.roadGoing(s.id, 0.5)) return;
+    this.clicks.add({ kind: 'road', seg: s.id, span: [0, 1], was: segState(s) });
+    send(wholeRoadCommand(this.world, s));
   }
 
   /** Online: turn a click into a command for the server (which checks it, does it and tells everyone). */

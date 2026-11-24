@@ -432,6 +432,47 @@ export function mayClearRoad(w: World, owner: string | undefined, who: string): 
 export const MAP_ROAD_GUEST = 'That road came with the map: sign in to bulldoze or change it. A guest bulldozes only their own work.';
 
 /**
+ * Why `who` may not bulldoze the road `s` (from up here, not a tunnel), or null if they may: the server's answer to a
+ * bulldozer, and what the browser's box asks before lighting a road, so that what is lit is what goes. `metro`: what a
+ * metro says (given whether the road is `who`'s own work): metroKeeps on the server, the plane's metros in the browser.
+ * `othersAlong`, when known: the roads with someone else's buildings along them (othersAlong), worked out once for many.
+ */
+export function roadClearRefusal(w: World, s: RSeg, who: string, metro: (ownWork: boolean) => string | null, others?: ReadonlySet<number>): string | null {
+  if (!mayClearRoad(w, s.owner, who)) return s.owner ? 'Someone else built that road. In the shared world you bulldoze only your own work (and, signed in, a guest\'s).' : MAP_ROAD_GUEST;
+  const locked = metro(ownWork(w, s.owner, who));
+  if (locked) return locked;
+  // (a road with somebody else's buildings along it stays: taking it away would cut them off)
+  if (others ? others.has(s.id) : othersAlong(w, who, [s.id]).size) return 'Someone else has built along that road, so it stays.';
+  return null;
+}
+
+/** Of these roads, those with a building along them that `who` may not bulldoze (one pass over the buildings, for any number of roads). */
+export function othersAlong(w: World, who: string, segs: Iterable<number>): Set<number> {
+  const want = new Set(segs), out = new Set<number>();
+  if (!want.size) return out;
+  for (const b of w.buildings.values()) if (b.access && want.has(b.access.seg) && !out.has(b.access.seg) && !mayClearBuilding(w, b, who)) out.add(b.access.seg);
+  return out;
+}
+
+/** Is `s` the road whose ends a box bulldozing named (Command bulldoze `whole`), within a couple of metres and on the same decks? */
+export function isWholeRoad(net: RoadNetwork, s: RSeg, whole: { a: V2; b: V2; la?: number; lb?: number }): boolean {
+  const na = net.nodes.get(s.a), nb = net.nodes.get(s.b);
+  if (!na || !nb) return false;
+  const near = (n: { x: number; y: number }, q: V2) => Math.hypot(n.x - q.x, n.y - q.y) <= WHOLE_TOLERANCE;
+  const lv = (n: { level: number }, l: number | undefined) => l === undefined || n.level === l;
+  return (near(na, whole.a) && near(nb, whole.b) && lv(na, whole.la) && lv(nb, whole.lb)) || (near(na, whole.b) && near(nb, whole.a) && lv(na, whole.lb) && lv(nb, whole.la));
+}
+/** How far (m) the ends of a road named by a box may be from where the browser saw them (rounding through the plane's window). */
+export const WHOLE_TOLERANCE = 2;
+/** A bulldoze command's `whole`, if it is a well-formed one. */
+export function wholeOf(cmd: { whole?: unknown }): { a: V2; b: V2; la?: number; lb?: number } | null {
+  const x = cmd.whole as { a?: V2; b?: V2; la?: unknown; lb?: unknown } | undefined;
+  if (!x || typeof x !== 'object' || !finite(x.a) || !finite(x.b)) return null;
+  const lvl = (l: unknown) => (typeof l === 'number' && Number.isInteger(l) ? l : undefined);
+  return { a: x.a!, b: x.b!, la: lvl(x.la), lb: lvl(x.lb) };
+}
+
+/**
  * The same two answers for the browser, which has no Plots in the shared world (and draws its previews on scratch
  * worlds): filled in from the server's welcome and 'guests' messages, so a preview shows what the server will allow.
  * Empty, as in single player, nobody is a guest. The server still decides.
@@ -749,19 +790,18 @@ function applyHere(w: World, cmd: Command, who: string, now: number): Result {
         });
       }
       // (a tunnel is out of reach from up here, or a tap on the ground could take one nobody can see)
-      const hit = net.nearestSeg(cmd.p, 4, (s) => !s.tunnel);
-      if (!hit) return no(net.nearestSeg(cmd.p, 4) ? 'That is a tunnel, below the ground: tap Lower to take the bulldozer underground.' : 'Nothing to bulldoze there.');
-      if (!mayClearRoad(w, hit.seg.owner, who)) return no(hit.seg.owner ? 'Someone else built that road. In the shared world you bulldoze only your own work (and, signed in, a guest\'s).' : MAP_ROAD_GUEST);
-      const locked = metroKeeps(w, [cmd.p], who, ownWork(w, hit.seg.owner, who));
-      if (locked) return no(locked);
-      // (a road with somebody else's buildings along it stays: taking it away would cut them off)
-      const theirs = [...w.buildings.values()].find((o) => o.access?.seg === hit.seg.id && !mayClearBuilding(w, o, who));
-      if (theirs) return no('Someone else has built along that road, so it stays.');
+      // A box (`whole`): the very road the box lit, by its ends, all of it, not a stretch of whatever is nearest the point.
+      const whole = cmd.whole === undefined ? null : wholeOf(cmd);
+      if (cmd.whole !== undefined && !whole) return no('Nothing to bulldoze there.');
+      const hit = net.nearestSeg(cmd.p, 4, (s) => !s.tunnel && (!whole || isWholeRoad(net, s, whole)));
+      if (!hit) return no(whole ? 'That road has changed since: box it again.' : net.nearestSeg(cmd.p, 4) ? 'That is a tunnel, below the ground: tap Lower to take the bulldozer underground.' : 'Nothing to bulldoze there.');
+      const refusal = roadClearRefusal(w, hit.seg, who, (own) => metroKeeps(w, [cmd.p], who, own));
+      if (refusal) return no(refusal);
       const frontage = creditFrontage(w, hit.seg.id);
       // (watched from before it is cut: taking it back makes the road one piece again, as it was)
       const all = net.cubic(hit.seg), M = 120, xs = [all.p0.x, all.p1.x, all.p2.x, all.p3.x], ys = [all.p0.y, all.p1.y, all.p2.y, all.p3.y];
       const watch = new NetWatch(net, [Math.min(...xs) - M, Math.min(...ys) - M, Math.max(...xs) + M, Math.max(...ys) + M]);
-      const span = w.bulldozeSpan(hit.seg, hit.t), piece = w.bulldozePiece(hit.seg, hit.t), c = net.cubic(piece), len = cubicLength(c), R = net.halfWidth(piece) + 4;
+      const span: [number, number] = whole ? [0, 1] : w.bulldozeSpan(hit.seg, hit.t), piece = whole ? hit.seg : w.bulldozePiece(hit.seg, hit.t), c = net.cubic(piece), len = cubicLength(c), R = net.halfWidth(piece) + 4;
       net.removeSeg(piece.id);
       const credited = frontage.after();
       const px = [c.p0.x, c.p1.x, c.p2.x, c.p3.x], py = [c.p0.y, c.p1.y, c.p2.y, c.p3.y];
