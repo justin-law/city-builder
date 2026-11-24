@@ -1565,7 +1565,7 @@ export class Tools {
   /** Snap a road point to an existing node or onto a road centreline. */
   private snap(p: V2): V2 {
     // (a tunnel starts from a road on the ground or another's open end: the middle of one it would only pass under)
-    return snapToRoad(this.world.net, p, this.tool !== 'road' ? 'any' : this.level >= 0 ? 'surface' : this.pts.length ? 'under' : 'down');
+    return snapToRoad(this.world.net, p, this.tool !== 'road' ? 'any' : this.level >= 0 ? 'surface' : this.pts.length ? 'under' : 'down', this.tool === 'road' ? this.roadType : undefined);
   }
 
   /**
@@ -1574,7 +1574,7 @@ export class Tools {
    */
   private matchLevel(p: V2): void {
     // (nothing there, or partway up a slope; a height chosen by hand, or a tunnel, whose portal starts from a road on the ground)
-    const lv = pickUpLevel(roadLevelAt(this.world, p, this.roadType === 'highway' && !this.single, this.level), this.level, this.levelChosen);
+    const lv = pickUpLevel(roadLevelAt(this.world, p, this.roadType === 'highway' && !this.single, this.level, this.roadType), this.level, this.levelChosen);
     if (lv === null) return;
     this.level = lv;
     this.ev.onToolChange();
@@ -2356,7 +2356,7 @@ export class Tools {
           const lv = this.level, lanes = this.roadLanes;
           const curves = this.roadType === 'highway' && !this.single ? (() => { const [fwd, back] = w.highwayCarriageways(c); return [...fwd, ...back]; })() : [c];
           // (at its ends, the height of what it joins there: it climbs or drops from that to the height chosen)
-          const L0 = w.net.levelNear(c.p0, lv), L1 = w.net.levelNear(c.p3, lv), lvAt = (q: V2) => (Math.hypot(q.x - c.p0.x, q.y - c.p0.y) < 30 ? L0 : Math.hypot(q.x - c.p3.x, q.y - c.p3.y) < 30 ? L1 : lv);
+          const L0 = w.net.levelNear(c.p0, lv, undefined, false, this.roadType), L1 = w.net.levelNear(c.p3, lv, undefined, false, this.roadType), lvAt = (q: V2) => (Math.hypot(q.x - c.p0.x, q.y - c.p0.y) < 30 ? L0 : Math.hypot(q.x - c.p3.x, q.y - c.p3.y) < 30 ? L1 : lv);
           // (a stacked road's upper decks stay at their own heights, end to end)
           const decks = Array.from({ length: this.decks - 1 }, (_, d) => ({ type: this.roadType, lanes, pieces: curves.map((k) => ({ c: k, l0: lv + d + 1, l1: lv + d + 1, free0: true, free1: true })) }));
           this.ghost([{ type: this.roadType, lanes, pieces: curves.map((k) => ({ c: k, l0: lvAt(k.p0), l1: lvAt(k.p3), free0: true, free1: true })) }, ...decks], !this.draftErr, true);

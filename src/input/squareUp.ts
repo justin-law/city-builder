@@ -1,17 +1,20 @@
 import { tangent, type V2 } from '../net/geometry';
-import type { RoadNetwork } from '../net/network';
+import { mayCut, type RoadNetwork } from '../net/network';
+import type { RoadTypeId } from '../net/roadTypes';
 import { snapToRef } from './parallelSnap';
 
 /**
  * Where a click with the road tool goes: onto a road end or junction near it, else onto a road under it, else where
  * it is. Which roads count: `under` tunnels only (a tunnel carrying on passes under the rest), `surface` the roads in
  * daylight and a tunnel's open end (where it comes up), `any` all of them (a tunnel may start from a road or a tunnel).
+ * `type`: the road being drawn, which goes only onto roads it may join (an ordinary road never onto a highway: see
+ * RoadNetwork.mayJoin), so an end dropped on or beside a highway stays where it was put, to pass over or under it.
  */
-export function snapToRoad(net: RoadNetwork, p: V2, roads: 'any' | 'under' | 'surface' | 'down' = 'any'): V2 {
+export function snapToRoad(net: RoadNetwork, p: V2, roads: 'any' | 'under' | 'surface' | 'down' = 'any', type?: RoadTypeId): V2 {
   // (generously: a click on the kerb beside a road, or on the edge of a cul-de-sac's bulb, means that road)
-  const n = net.nearestNode(p, 14, undefined, roads === 'under' ? (q) => net.tunnelNode(q) : roads === 'surface' || roads === 'down' ? (q) => net.reachable(q) : undefined);
+  const n = net.nearestNode(p, 14, undefined, (q) => net.mayJoin(type, q) && (roads === 'under' ? net.tunnelNode(q) : roads === 'surface' || roads === 'down' ? net.reachable(q) : true));
   if (n) return { x: n.x, y: n.y };
-  const hit = net.nearestSeg(p, 5, roads === 'under' ? (s) => !!s.tunnel : roads === 'surface' || roads === 'down' ? (s) => !s.tunnel : undefined);
+  const hit = net.nearestSeg(p, 5, (s) => mayCut(type, s) && (roads === 'under' ? !!s.tunnel : roads === 'surface' || roads === 'down' ? !s.tunnel : true));
   if (hit) return hit.pt;
   return p;
 }

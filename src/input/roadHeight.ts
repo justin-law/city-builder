@@ -1,5 +1,6 @@
 import { MAX_LEVEL } from '../config';
 import type { V2 } from '../net/geometry';
+import type { RoadTypeId } from '../net/roadTypes';
 import type { World } from '../world/world';
 
 /**
@@ -19,12 +20,13 @@ export const stepLevel = (level: number, d: 1 | -1): number => Math.max(MIN_LEVE
 /**
  * The height of the road at p, to carry on level with it (null: no road there, or partway up a ramp). A tunnel
  * is -1. `highway`: a two-way highway in hand, which carries on from a highway's end. `level`: the height in hand,
- * which wins where roads at two heights cross.
+ * which wins where roads at two heights cross. `type`: the road in hand, which takes no height from a road it may not
+ * join (an ordinary road starting on a highway: see RoadNetwork.mayJoin).
  */
-export function roadLevelAt(w: World, p: V2, highway: boolean, level: number): number | null {
+export function roadLevelAt(w: World, p: V2, highway: boolean, level: number, type?: RoadTypeId): number | null {
   const end = highway ? w.highwayEnd(p) : null;
   if (end ? w.net.tunnelNode(end.arrive) : !w.net.nearestSeg(p, 5, (s) => !s.tunnel) && w.net.nearestSeg(p, 5)?.seg.tunnel) return MIN_LEVEL;
-  const on = end ? end.arrive.level : w.net.nearestNode(p, 14) || w.net.nearestSeg(p, 5) ? w.net.levelNear(p, Math.max(0, level)) : null;
+  const on = end ? end.arrive.level : w.net.nearestNode(p, 14) || w.net.nearestSeg(p, 5) ? w.net.levelNear(p, Math.max(0, level), undefined, false, type) : null;
   if (on === null || Math.abs(on - Math.round(on)) > 0.05) return null;
   return Math.max(0, Math.min(MAX_LEVEL, Math.round(on)));
 }

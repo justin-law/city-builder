@@ -93,6 +93,16 @@ export const MIN_SEG = 8;
 /** Ordinary roads, which meet at grade: the ones kept free of short pieces (highways, ramps and rings have rules of their own). */
 const AT_GRADE = new Set<RoadTypeId>(['street', 'avenue', 'stroad']);
 export const atGrade = (t: RoadTypeId) => AT_GRADE.has(t);
+/**
+ * An ordinary road never joins a highway, wherever it is drawn: it passes over or under it, and the two are joined
+ * only by ramps, which an interchange (the Connect tool, a junction pin, a ramp drawn by hand) builds when asked for.
+ * Nor does it join a ramp partway along: ramps meet ordinary roads only at their own ends. This is the one rule for
+ * where it crosses (firstCrossing), where its ends land (resolve, levelNear) and where the road tool snaps them
+ * (input/squareUp.ts), in single player and on the server alike.
+ */
+const SEPARATE = new Set<RoadTypeId>(['highway', 'ramp']);
+/** May a road of kind `type` join segment s partway along it (cutting it in two there)? */
+export const mayCut = (type: RoadTypeId | undefined, s: RSeg): boolean => !type || !AT_GRADE.has(type) || !SEPARATE.has(s.type);
 const SNAP = 6; // metres
 const NONE: readonly RSeg[] = [];
 const LEVEL_TOL = 0.4; // crossings closer than this in height become junctions
@@ -353,9 +363,11 @@ export class RoadNetwork {
     let best: RNode | null = null, bd = r;
     for (const n of this.nodes.values()) {
       if (level !== undefined && Math.abs(n.level - level) > LEVEL_TOL) continue;
-      if (only && !only(n)) continue;
       const d = dist(n, p);
-      if (d < bd) { bd = d; best = n; }
+      if (d >= bd) continue;
+      if (only && !only(n)) continue; // (after the distance: the filters look at the roads there, which costs)
+      bd = d;
+      best = n;
     }
     return best;
   }
@@ -509,13 +521,13 @@ export class RoadNetwork {
    * Snap a point to an existing node, else split a segment there, else make a new node. `strict`: join only
    * what is at this height (a stacked road's decks, each of which must not dive to meet the one under it).
    */
-  resolve(p: V2, level: number, snap = SNAP, strict = false, wide?: number): RNode {
-    const open = (q: RNode) => this.reachable(q);
+  resolve(p: V2, level: number, snap = SNAP, strict = false, wide?: number, type?: RoadTypeId): RNode {
+    const open = (q: RNode) => this.reachable(q) && this.mayJoin(type, q);
     const n = this.nearestNode(p, snap, level, open) ?? (strict ? null : this.nearestNode(p, snap * 0.6, undefined, open));
     if (n) return n;
     // Prefer a road at the same height; otherwise join one at any height (ramps climb to meet it).
-    const same = this.nearestSeg(p, 0, (s) => !s.tunnel && Math.abs(this.levelAt(s, closestT(this.cubic(s), p)) - level) < LEVEL_TOL);
-    const hit = same ?? (strict ? null : this.nearestSeg(p, 0, (s) => !s.tunnel));
+    const same = this.nearestSeg(p, 0, (s) => !s.tunnel && mayCut(type, s) && Math.abs(this.levelAt(s, closestT(this.cubic(s), p)) - level) < LEVEL_TOL);
+    const hit = same ?? (strict ? null : this.nearestSeg(p, 0, (s) => !s.tunnel && mayCut(type, s)));
     // (an ordinary road ending on another a few metres from a node there ends at that node: see MIN_SEG)
     if (hit && dist(hit.pt, p) < this.halfWidth(hit.seg) + 1) return this.splitSeg(hit.seg.id, hit.t, wide === undefined ? 0 : this.minPiece(hit.seg, wide));
     return this.addNode(p, level);
@@ -532,6 +544,19 @@ export class RoadNetwork {
     return at.length < 2 || at.some((s) => !s.tunnel);
   }
 
+  /**
+   * May a road of kind `type` end at node n (see mayCut)? An ordinary road may not end on a highway or partway along a
+   * ramp, but it may join a junction where ordinary roads already meet (a ramp's end on a road, a highway that ends on
+   * one) and carry on from a ramp's open end.
+   */
+  mayJoin(type: RoadTypeId | undefined, n: RNode): boolean {
+    if (!type || !AT_GRADE.has(type)) return true;
+    const at = this.segsAt(n.id);
+    if (!at.some((s) => SEPARATE.has(s.type))) return true;
+    if (at.some((s) => !SEPARATE.has(s.type))) return true;
+    return at.length === 1 && at[0].type === 'ramp';
+  }
+
   /** Snap the end of a tunnel that stays below ground: it joins only other tunnels, and passes under everything else. */
   private resolveUnder(p: V2, level: number, noJunction?: (s: RSeg) => boolean): RNode {
     const n = this.nearestNode(p, SNAP, undefined, (q) => this.tunnelNode(q) && !this.segsAt(q.id).some((s) => noJunction?.(s)));
@@ -542,18 +567,18 @@ export class RoadNetwork {
   }
 
   /** The height of whatever a new road ending at p would join (see resolve), or `level` if it would join nothing. */
-  levelNear(p: V2, level: number, snap = SNAP, strict = false): number {
-    const open = (q: RNode) => this.reachable(q);
+  levelNear(p: V2, level: number, snap = SNAP, strict = false, type?: RoadTypeId): number {
+    const open = (q: RNode) => this.reachable(q) && this.mayJoin(type, q);
     const n = this.nearestNode(p, snap, level, open) ?? (strict ? null : this.nearestNode(p, snap * 0.6, undefined, open));
     if (n) return n.level;
-    const same = this.nearestSeg(p, 0, (s) => !s.tunnel && Math.abs(this.levelAt(s, closestT(this.cubic(s), p)) - level) < LEVEL_TOL);
-    const hit = same ?? (strict ? null : this.nearestSeg(p, 0, (s) => !s.tunnel));
+    const same = this.nearestSeg(p, 0, (s) => !s.tunnel && mayCut(type, s) && Math.abs(this.levelAt(s, closestT(this.cubic(s), p)) - level) < LEVEL_TOL);
+    const hit = same ?? (strict ? null : this.nearestSeg(p, 0, (s) => !s.tunnel && mayCut(type, s)));
     return hit && dist(hit.pt, p) < this.halfWidth(hit.seg) + 1 ? this.levelAt(hit.seg, hit.t, false) : level;
   }
 
   /** A node exactly at p (and this height), or a new one. */
-  resolveFree(p: V2, level: number): RNode {
-    return this.nearestNode(p, 0.5, level) ?? this.addNode(p, level);
+  resolveFree(p: V2, level: number, type?: RoadTypeId): RNode {
+    return this.nearestNode(p, 0.5, level, (q) => this.mayJoin(type, q)) ?? this.addNode(p, level);
   }
 
   /**
@@ -570,9 +595,11 @@ export class RoadNetwork {
     // An ordinary road keeps clear of short pieces (MIN_SEG): where it ends, starts or crosses a few metres from a node
     // already there, it goes to that node.
     const tidy = AT_GRADE.has(type) && !opts.tunnel, wide = tidy ? roadWidth(ROAD_TYPES[type], lanes) / 2 : undefined;
-    const resolve = (p: V2, lv: number, under?: boolean) => (under ? this.resolveUnder(p, lv, opts.noJunction) : (opts.tunnel ? this.nearestNode(p, 1, undefined, (q) => this.tunnelNode(q)) : null) ?? this.resolve(p, lv, SNAP, opts.strict, wide));
-    const a = opts.startNode ?? (opts.freeStart ? this.resolveFree(c.p0, level) : resolve(c.p0, level, opts.underStart));
-    let b = opts.endNode ?? (opts.freeEnd ? this.resolveFree(c.p3, levelEnd) : resolve(c.p3, levelEnd, opts.underEnd));
+    // (an ordinary road never joins a highway, nor a ramp partway along: see mayCut, mayJoin)
+    const noJunction = (s: RSeg) => !mayCut(type, s) || !!opts.noJunction?.(s);
+    const resolve = (p: V2, lv: number, under?: boolean) => (under ? this.resolveUnder(p, lv, noJunction) : (opts.tunnel ? this.nearestNode(p, 1, undefined, (q) => this.tunnelNode(q) && this.mayJoin(type, q)) : null) ?? this.resolve(p, lv, SNAP, opts.strict, wide, type));
+    const a = opts.startNode ?? (opts.freeStart ? this.resolveFree(c.p0, level, type) : resolve(c.p0, level, opts.underStart));
+    let b = opts.endNode ?? (opts.freeEnd ? this.resolveFree(c.p3, levelEnd, type) : resolve(c.p3, levelEnd, opts.underEnd));
     if (a.id === b.id) return [];
     // (a straight road stays straight when its ends snap onto a junction or a road nearby: no kink from the old middle)
     const str = isStraight(c);
@@ -581,7 +608,7 @@ export class RoadNetwork {
     let start = a;
     const out: number[] = [];
     for (let guard = 0; guard < 64 && !opts.tunnel; guard++) { // tunnels pass under everything
-      const hit = this.firstCrossing(rest, start, b, opts.noJunction);
+      const hit = this.firstCrossing(rest, start, b, noJunction);
       if (!hit) break;
       const crossed = this.segs.get(hit.seg)!;
       const near = tidy ? Math.max(MIN_SEG, wide!, AT_GRADE.has(crossed.type) ? this.halfWidth(crossed) : 0) : 0;

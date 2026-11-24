@@ -255,7 +255,7 @@ export class World {
       return { cuts: [dIn, total - dOut].filter((d) => d > 15 && d < total - 15), at: (d: number) => Math.round((dIn > 0 && d < dIn ? from + ((lv - from) * d) / dIn : dOut > 0 && d > total - dOut ? to + ((lv - to) * Math.max(0, total - d)) / dOut : lv) * 1000) / 1000 };
     };
     if (type !== 'highway' || single) { // (single: one carriageway of highway, the way it was drawn)
-      const p = tunnel ? profile(lv, lv) : profile(this.net.levelNear(c.p0, lv, undefined, strict), this.net.levelNear(c.p3, lv, undefined, strict));
+      const p = tunnel ? profile(lv, lv) : profile(this.net.levelNear(c.p0, lv, undefined, strict, type), this.net.levelNear(c.p3, lv, undefined, strict, type));
       const table = arcTable(c), ts = [0, ...p.cuts.map((d) => tAtLength(table, d)), 1], ds = [0, ...p.cuts, total];
       // (a tunnel may come up where it starts, from a road; where it ends it stays down until a road is drawn from there)
       for (let k = 0; k < ts.length - 1; k++) this.net.addRoad(subCurve(c, ts[k], ts[k + 1]), type, tunnel ? lv : p.at(ds[k]), lanes, { ...netOpts, levelEnd: tunnel ? lv : p.at(ds[k + 1]), underEnd: tunnel, underStart: tunnel && this.tunnelStaysDown });

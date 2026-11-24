@@ -282,6 +282,9 @@ describe('how cars are drawn', () => {
 describe('a town that changes under its drivers', () => {
   it('keeps running when buildings are knocked down while a bus line runs', () => {
     const { net, buildings } = smallTown(16);
+    // (ids of their own: who runs which errand hangs on them, and the global count runs on from whatever other tests
+    // built first, so a change to the demo town elsewhere in this file once left this one with nobody out all afternoon)
+    buildings.forEach((b, k) => { b.id = k + 1; });
     const sim = new TrafficSim();
     const routes = [{ id: 1, stops: [{ x: 300, y: 60 }, { x: 300, y: 340 }, { x: 520, y: 0 }, { x: 100, y: 0 }], buses: 2 }];
     sim.setWorld({ ...toWorld(net, buildings), routes });
