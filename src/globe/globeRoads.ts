@@ -78,6 +78,9 @@ export class GlobeRoads {
     }
   }
 
+  /** The one material every cell is drawn with, to compile its shader ahead of the first cell (globeView.ts). This layer's own: dispose() gives it back. */
+  get drawnWith(): THREE.Material { return this.material; }
+
   dispose(): void {
     for (const h of this.held.values()) if (h.mesh) { this.scene.remove(h.mesh); h.mesh.geometry.dispose(); }
     this.material.dispose();

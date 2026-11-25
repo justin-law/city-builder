@@ -107,6 +107,49 @@ export interface GlobeOptions {
 }
 
 /**
+ * The Earth's picture, decoded and turned the right way up away from this page's thread where the browser can (as three's GLTFLoader
+ * decides: not Safari, nor an old Firefox): as a plain image, the first frame that draws it stops the page for a quarter of a second.
+ */
+function loadEarth(url: string): Promise<THREE.Texture> {
+  const ua = navigator.userAgent, firefox = /Firefox\/(\d+)\./.exec(ua);
+  if (typeof createImageBitmap === 'undefined' || /^((?!chrome|android).)*safari/i.test(ua) || (firefox && Number(firefox[1]) < 98)) return new THREE.TextureLoader().loadAsync(url);
+  return new THREE.ImageBitmapLoader().setOptions({ imageOrientation: 'flipY', premultiplyAlpha: 'none' }).loadAsync(url).then((bitmap) => {
+    const t = new THREE.Texture(bitmap);
+    t.flipY = false; // (done already, by the options: WebGL ignores it for a bitmap)
+    t.needsUpdate = true;
+    t.addEventListener('dispose', () => bitmap.close());
+    return t;
+  });
+}
+
+/** The places' dots (biggest first, `current` in its own colour) and then the stars, for one draw. */
+function dotsOf(cities: GlobeCity[], current: string | undefined): THREE.BufferGeometry {
+  const n = cities.length, pos = new Float32Array((n + STARS) * 3), size = new Float32Array(n + STARS), color = new Float32Array((n + STARS) * 3), rim = new Float32Array(n + STARS);
+  // (as they are, like the picture: no colour-space sums in these shaders)
+  const gold = new THREE.Color().setRGB(1, 0.77, 0.24, THREE.LinearSRGBColorSpace), here = new THREE.Color().setRGB(0.25, 0.61, 1, THREE.LinearSRGBColorSpace), c = new THREE.Color();
+  cities.forEach((city, i) => {
+    pos.set(toSphere(city.at), i * 3);
+    size[i] = i < BIG_DOTS ? DOT_PX : DOT_PX * 0.6;
+    (city.id === current ? here : gold).toArray(color, i * 3);
+    rim[i] = 1;
+  });
+  for (let i = n; i < n + STARS; i++) {
+    // (evenly over the sky, the same stars every time)
+    const y = 1 - (2 * (i - n + 0.5)) / STARS, a = (i - n) * 2.399963, r = Math.sqrt(1 - y * y), d = 60;
+    pos.set([Math.cos(a) * r * d, y * d, Math.sin(a) * r * d], i * 3);
+    const b = 0.35 + 0.6 * ((i * 7919) % 97) / 97;
+    size[i] = 1 + 1.6 * ((i * 104729) % 89) / 89;
+    c.setRGB(b, b, Math.min(1, b * 1.1), THREE.LinearSRGBColorSpace).toArray(color, i * 3);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  geo.setAttribute('aSize', new THREE.BufferAttribute(size, 1));
+  geo.setAttribute('aColor', new THREE.BufferAttribute(color, 3));
+  geo.setAttribute('aRim', new THREE.BufferAttribute(rim, 1));
+  return geo;
+}
+
+/**
  * The Earth: a textured sphere with its own renderer, scene and perspective camera, nothing shared with the city's
  * View. It draws only when something moves (kick): at rest it costs nothing, and dispose() gives back all its GPU memory.
  */
@@ -145,6 +188,12 @@ export class GlobeView {
   private w = 1;
   private h = 1;
   private dead = false;
+  /** Put away (park): tiles arriving and the like draw nothing until it is out again. */
+  private parked = false;
+  /** The shaders are still compiling: nothing is drawn until they have (then it draws). */
+  private warming = false;
+  /** Stand-in materials for the layers, compiled at the start (see the constructor). */
+  private primers: THREE.Material[] = [];
   private scheduled = false;
   private flight: { from: Pose; to: Pose; t0: number; ms: number; heading0: number; done: () => void } | null = null;
   private pointers = new Map<number, { x: number; y: number }>();
@@ -197,7 +246,7 @@ export class GlobeView {
       this.real.onBoxes = (b) => tiles.setReal(b);
     }
     const big = !coarse && this.renderer.capabilities.maxTextureSize >= 4096;
-    this.ready = new THREE.TextureLoader().loadAsync(big ? earth4096 : earth2048).then((t) => {
+    const picture = loadEarth(big ? earth4096 : earth2048).then((t) => {
       if (this.dead) { t.dispose(); return; }
       t.anisotropy = Math.min(4, this.renderer.capabilities.getMaxAnisotropy());
       this.tex = t;
@@ -211,35 +260,13 @@ export class GlobeView {
     this.scene.add(new THREE.Mesh(airGeo, air));
 
     // Dots and stars: one draw call whatever the number. The Earth's depth hides the dots round the far side.
-    const n = o.cities.length, pos = new Float32Array((n + STARS) * 3), size = new Float32Array(n + STARS), color = new Float32Array((n + STARS) * 3), rim = new Float32Array(n + STARS);
-    // (as they are, like the picture: no colour-space sums in these shaders)
-    const gold = new THREE.Color().setRGB(1, 0.77, 0.24, THREE.LinearSRGBColorSpace), here = new THREE.Color().setRGB(0.25, 0.61, 1, THREE.LinearSRGBColorSpace), c = new THREE.Color();
-    o.cities.forEach((city, i) => {
-      pos.set(toSphere(city.at), i * 3);
-      size[i] = i < BIG_DOTS ? DOT_PX : DOT_PX * 0.6;
-      (city.id === o.current ? here : gold).toArray(color, i * 3);
-      rim[i] = 1;
-    });
-    for (let i = n; i < n + STARS; i++) {
-      // (evenly over the sky, the same stars every time)
-      const y = 1 - (2 * (i - n + 0.5)) / STARS, a = (i - n) * 2.399963, r = Math.sqrt(1 - y * y), d = 60;
-      pos.set([Math.cos(a) * r * d, y * d, Math.sin(a) * r * d], i * 3);
-      const b = 0.35 + 0.6 * ((i * 7919) % 97) / 97;
-      size[i] = 1 + 1.6 * ((i * 104729) % 89) / 89;
-      c.setRGB(b, b, Math.min(1, b * 1.1), THREE.LinearSRGBColorSpace).toArray(color, i * 3);
-    }
-    const dotGeo = new THREE.BufferGeometry();
-    dotGeo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    dotGeo.setAttribute('aSize', new THREE.BufferAttribute(size, 1));
-    dotGeo.setAttribute('aColor', new THREE.BufferAttribute(color, 3));
-    dotGeo.setAttribute('aRim', new THREE.BufferAttribute(rim, 1));
     const dotMat = new THREE.ShaderMaterial({ uniforms: { uDpr: { value: this.dpr }, ...FLAT_UNIFORMS }, vertexShader: DOT_VERT, fragmentShader: DOT_FRAG, transparent: true, depthWrite: false });
-    const dots = new THREE.Points(dotGeo, dotMat);
+    const dots = new THREE.Points(dotsOf(o.cities, o.current), dotMat);
     dots.frustumCulled = false;
     dots.renderOrder = 2;
     this.scene.add(dots);
     this.dots = dots;
-    this.disposables.push(sphere, mat, airGeo, air, dotGeo, dotMat);
+    this.disposables.push(sphere, mat, airGeo, air, dotMat);
 
 
     canvas.addEventListener('pointerdown', this.onDown);
@@ -252,6 +279,64 @@ export class GlobeView {
     this.resizer.observe(host);
     this.resize();
     if (o.alt === undefined) this.pose = { dir: this.pose.dir, alt: this.overview };
+    // (the shaders compile while the picture and the tiles come, on the graphics driver's own threads where it has them:
+    // a frame drawn before then would stop this page for them, a third of a second on a fast computer)
+    // (the layers' shaders too, though nothing of them has come yet: stand-in materials, kept, so their compiled programs are)
+    this.primers = [...(this.world?.primers() ?? []), ...(this.real?.primers() ?? [])];
+    // (shaped as the layers' own: positions and uv, no normals, or they would be other programs)
+    const primed = new THREE.Scene(), plane = new THREE.BufferGeometry(), point = new THREE.BufferGeometry();
+    plane.setAttribute('position', new THREE.BufferAttribute(new Float32Array(9), 3));
+    plane.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(6), 2));
+    point.setAttribute('position', new THREE.BufferAttribute(new Float32Array(3), 3));
+    for (const m of [...this.primers, ...(this.roads ? [this.roads.drawnWith] : [])]) primed.add(new THREE.Mesh(plane, m));
+    // (the city marks are points)
+    const marks = this.primers.at(-1);
+    if (this.real && marks) primed.add(new THREE.Points(point, marks));
+    this.warming = true;
+    const warm = Promise.all([this.renderer.compileAsync(this.scene, this.camera), this.renderer.compileAsync(primed, this.camera)]).catch(() => undefined).then(() => {
+      plane.dispose(); point.dispose();
+      this.warming = false;
+      this.kick();
+    });
+    this.ready = Promise.all([picture, warm]).then(() => undefined);
+  }
+
+  /**
+   * Put away between visits (globeScreen.ts hides it): nothing moves or is drawn, but the drawing context, its compiled shaders
+   * and its pictures are kept, so that the next time out to the Earth is quick. dispose() still gives everything back.
+   */
+  park(): void {
+    this.flight = null;
+    this.spin.at = 0;
+    this.pointers.clear();
+    this.press = null;
+    this.held = null;
+    this.pinch = 0;
+    this.fingers.turning = false;
+    this.locked = true;
+    this.parked = true;
+  }
+
+  /** Out again, with these options: as a new view would start (the same `tiles` as before: those already made stay). */
+  reuse(o: GlobeOptions): void {
+    const cities = [...o.cities].sort(biggestFirst), same = cities.length === this.o.cities.length && o.current === this.o.current && cities.every((c, k) => { const was = this.o.cities[k]; return c.id === was.id && c.name === was.name && c.size === was.size && c.at.lat === was.at.lat && c.at.lon === was.at.lon; });
+    this.o = { ...o, cities: same ? this.o.cities : cities };
+    if (!same) {
+      this.dots.geometry.dispose();
+      this.dots.geometry = dotsOf(cities, o.current);
+      this.dirs = cities.map((c) => toSphere(c.at));
+      this.index = new Map(cities.map((c, k) => [c, k]));
+    }
+    for (const l of this.labels) { l.city = null; l.el.style.visibility = 'hidden'; }
+    this.pickedAt = 0;
+    this.pose = { dir: toSphere(o.center), alt: o.alt ?? 2 };
+    this.heading = o.heading ?? 0;
+    this.locked = false;
+    this.parked = false;
+    // (it was hidden: its size is the screen's again)
+    this.resize();
+    if (o.alt === undefined) this.pose = { dir: this.pose.dir, alt: this.overview };
+    this.kick();
   }
 
   private resize(): void {
@@ -267,14 +352,14 @@ export class GlobeView {
 
   /** Draw on the next frame (and only then). */
   kick(): void {
-    if (this.scheduled || this.dead) return;
+    if (this.scheduled || this.dead || this.parked) return;
     this.scheduled = true;
     requestAnimationFrame(this.tick);
   }
 
   private tick = (now: number) => {
     this.scheduled = false;
-    if (this.dead) return;
+    if (this.dead || this.warming) return;
     const t0 = performance.now();
     let more = false;
     const f = this.flight;
@@ -532,6 +617,8 @@ export class GlobeView {
     this.flight = null;
     this.resizer.disconnect();
     for (const d of this.disposables) d.dispose();
+    this.dots.geometry.dispose();
+    for (const m of this.primers) m.dispose();
     this.world?.dispose();
     this.roads?.dispose();
     this.real?.dispose();
@@ -541,4 +628,9 @@ export class GlobeView {
     this.renderer.domElement.remove();
     this.layer.remove();
   }
+}
+
+/** Fetch the Earth's picture into the browser's cache ahead of the first time out, so that it needn't wait on the network then. */
+export function prefetchEarth(): void {
+  void fetch(COARSE() ? earth2048 : earth4096).then((r) => r.blob()).catch(() => undefined);
 }

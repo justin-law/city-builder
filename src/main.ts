@@ -1722,6 +1722,8 @@ if (sharedWorld) {
     document.body.appendChild(credit);
   }
   if (params.has('globe') || onPlane) view.onPullOut = () => void openGlobe();
+  // (the globe's code, picture and list of cities, fetched while nothing else is: the first time out then waits on none of them)
+  if (onPlane) setTimeout(() => { const go = () => void globeOnce().then((g) => g.warmUp()).catch(() => undefined); if ('requestIdleCallback' in window) requestIdleCallback(go, { timeout: 10_000 }); else go(); }, 5000);
   // (the search bar stays over the globe: what it finds is come down to)
   if (onPlane) globeLink.landAt = (at, halfHeight, then) => { if (!globe?.covering) return false; globe.descend?.(at, halfHeight, then); return true; };
 }

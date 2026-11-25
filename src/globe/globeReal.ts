@@ -176,6 +176,17 @@ export class GlobeReal {
     });
   }
 
+  /** Materials like a cell's picture and the city marks, to compile their shaders ahead of the first (globeView.ts). */
+  primers(): THREE.Material[] {
+    return [
+      new THREE.ShaderMaterial({ uniforms: { ...realUniforms(this.post), ...GRADE_UNIFORMS(this.post), uRes: { value: this.res() }, tMap: { value: null }, ...FLAT_UNIFORMS }, vertexShader: VERT, fragmentShader: REAL_GLOBE_FRAG, transparent: true, depthWrite: false }),
+      new THREE.ShaderMaterial({
+        uniforms: { ...GRADE_UNIFORMS(this.post), uRes: { value: this.res() }, uDpr: { value: 1 }, uShow: { value: 0 }, uBuilt: { value: new THREE.Color() }, uGlow: { value: new THREE.Color() }, uToneTop: realUniforms(this.post).uToneTop, uMute: realUniforms(this.post).uMute, ...FLAT_UNIFORMS },
+        vertexShader: CITY_VERT, fragmentShader: CITY_FRAG, transparent: true, depthWrite: false,
+      }),
+    ];
+  }
+
   dispose(): void {
     if (this.marks) { this.scene.remove(this.marks); this.marks.geometry.dispose(); }
     this.markMaterial?.dispose();

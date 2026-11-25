@@ -3,7 +3,7 @@ import type { LatLon } from '../world/geo';
 import { loadCities, type CityList, type GlobeCity } from './cityIndex';
 import type { Overviews } from '../lowres/farRoads';
 import type { LowRes } from '../lowres/lowRes';
-import { GlobeView } from './globeView';
+import { GlobeView, prefetchEarth } from './globeView';
 
 /** How high above a city the flight ends and the picture hands over to the street, in Earth radii. */
 const HOVER = 0.3;
@@ -15,6 +15,10 @@ const STREET_FROM = 1.25;
 const SEAMLESS_MS = 180;
 /** Zooming back in on the Earth hands over this far inside where zooming out did. */
 const HANDBACK = 0.97;
+/** How long a globe is kept, hidden, for the next time out (ms): a phone gives its memory back sooner. */
+const PARK_MS = () => (matchMedia('(pointer: coarse)').matches ? 2 * 60_000 : 10 * 60_000);
+/** How long the list of cities is good for, going out again (ms). */
+const LIST_FRESH_MS = 60_000;
 
 /** What the globe needs of the game. */
 export interface GlobeHooks {
@@ -76,16 +80,53 @@ export class GlobeScreen {
   private back: (() => void) | null = null;
   private zoomedIn: ((at: LatLon) => void) | null = null;
 
+  /**
+   * The globe from the last time out, hidden but kept (its drawing context, compiled shaders and pictures), so the next time
+   * out is quick: making a globe afresh costs a phone a second or more. Given back after a while unused (PARK_MS).
+   */
+  private parked: { view: GlobeView; host: HTMLElement; timer: ReturnType<typeof setTimeout> } | null = null;
+  /** Whether this view goes back to `parked` when it has gone (one from open(): the boot's globes have no tiles, so are no use later). */
+  private parkable = false;
+  /** The last list of cities, and when it came. */
+  private list: { at: number; list: CityList } | null = null;
+
   constructor(private hooks: GlobeHooks) {}
 
-  private build(list: CityList, center: LatLon, alt: number | undefined, current: string | undefined, more: Partial<ConstructorParameters<typeof GlobeView>[1]> = {}): GlobeView {
-    const host = document.createElement('div');
-    host.id = 'globe';
-    document.body.appendChild(host);
-    this.host = host;
-    this.view = new GlobeView(host, { cities: list.cities, current, center, alt, onPick: (c) => this.pick?.(c), ...more });
+  private build(list: CityList, center: LatLon, alt: number | undefined, current: string | undefined, more: Partial<ConstructorParameters<typeof GlobeView>[1]> = {}, parkable = false): GlobeView {
+    const o = { cities: list.cities, current, center, alt, onPick: (c: GlobeCity) => this.pick?.(c), ...more };
+    const p = this.parked;
+    if (parkable && p) {
+      this.parked = null;
+      clearTimeout(p.timer);
+      p.host.className = '';
+      this.host = p.host;
+      this.view = p.view;
+      p.view.reuse(o);
+    } else {
+      const host = document.createElement('div');
+      host.id = 'globe';
+      document.body.appendChild(host);
+      this.host = host;
+      this.view = new GlobeView(host, o);
+    }
+    this.parkable = parkable;
     window.addEventListener('keydown', this.keys, true);
     return this.view;
+  }
+
+  /** Ahead of the first time out, while the street is idle: the Earth's picture and the list of cities, so it needn't wait on the network. */
+  warmUp(): void {
+    prefetchEarth();
+    void this.cities();
+  }
+
+  /** The cities: those had a moment ago if there are any, so that a quick look out at the Earth doesn't wait on the server. */
+  private async cities(): Promise<CityList> {
+    const now = performance.now(), had = this.list;
+    if (had && !had.list.problem && now - had.at < LIST_FRESH_MS) return had.list;
+    const list = await loadCities(this.hooks.api);
+    this.list = { at: performance.now(), list };
+    return list;
   }
 
   /** Why there is nothing to pick, if there isn't. */
@@ -176,18 +217,19 @@ export class GlobeScreen {
     this.busy = true;
     const was = this.hooks.whereAmI(), center = was?.at ?? { lat: 30, lon: -40 };
     let view: GlobeView, start = HOVER;
-    const list = await loadCities(this.hooks.api);
+    const list = await this.cities();
     try {
       // (on the plane it starts where the street is, at the same scale and heading, and any place can be zoomed into)
       const face = this.hooks.facing?.();
       const handover = this.hooks.handover ?? 30000, landAt = GlobeView.altFor(handover * HANDBACK);
       start = face ? Math.max(landAt, GlobeView.altFor(face.halfHeight)) : HOVER;
       // (flat, as the map is, as far up as the map goes: the handover changes nothing on screen)
-      view = this.build(list, center, start, was?.id, this.hooks.land && face ? { heading: face.heading, landAt, flatBelow: GlobeView.altFor(handover), onLand: (at) => this.zoomedIn?.(at), tiles: this.hooks.tiles } : {});
+      view = this.build(list, center, start, was?.id, this.hooks.land && face ? { heading: face.heading, landAt, flatBelow: GlobeView.altFor(handover), onLand: (at) => this.zoomedIn?.(at), tiles: this.hooks.tiles } : {}, true);
       await view.ready;
       await view.tilesIn(600);
     } catch (err) {
       console.warn('No globe:', err);
+      this.parkable = false; // (nothing worth keeping)
       this.destroy();
       this.busy = false;
       return;
@@ -282,13 +324,33 @@ export class GlobeScreen {
 
   private destroy(): void {
     window.removeEventListener('keydown', this.keys, true);
-    this.view?.dispose();
+    if (this.parkable && this.view && this.host && !this.parked) {
+      // (kept for next time, hidden: globe.css)
+      const view = this.view, host = this.host;
+      view.park();
+      host.className = 'parked';
+      host.querySelectorAll('.gl-back, .gl-note').forEach((el) => el.remove());
+      this.parked = { view, host, timer: setTimeout(() => this.release(), PARK_MS()) };
+    } else {
+      this.view?.dispose();
+      this.host?.remove();
+    }
+    this.parkable = false;
     this.view = null;
-    this.host?.remove();
     this.host = null;
     this.pick = this.back = this.zoomedIn = this.descend = null;
     this.aiming = false;
     this.covering = false;
     document.getElementById('boot')?.classList.remove('over-globe');
+  }
+
+  /** Give back the kept globe: its drawing context and all its GPU memory. */
+  private release(): void {
+    const p = this.parked;
+    if (!p) return;
+    this.parked = null;
+    clearTimeout(p.timer);
+    p.view.dispose();
+    p.host.remove();
   }
 }

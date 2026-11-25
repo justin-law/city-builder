@@ -213,4 +213,8 @@ export class GlobeTiles {
   }
 
   dispose(): void { for (const t of [...this.tiles.values()]) this.drop(t); }
+  /** A material like a tile's, to compile its shader ahead of the first tile (globeView.ts). */
+  primers(): THREE.Material[] {
+    return [new THREE.ShaderMaterial({ uniforms: { ...this.shared, uReal: { value: newRealBoxes() }, tMap: { value: null } }, vertexShader: VERT, fragmentShader: FRAG, depthTest: false, depthWrite: false })];
+  }
 }
