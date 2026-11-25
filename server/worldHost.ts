@@ -45,6 +45,7 @@ import { TIER_INFLUENCE, TIERS } from '../src/world/goals';
 import { Backups } from './backups';
 import { CATCH_UP, missedPulses } from './catchUp';
 import { repairBrooklyn } from './brooklynRepair';
+import { repairCornerStumps } from '../src/world/cornerRepair';
 import { isWater, setTerrain, setWaterSource, terrainStamps, type WaterSource } from '../src/world/water';
 import { reconcileWater, type OwnerNote, type Reconciled } from '../src/world/reconcile';
 import { hillStamps } from '../src/world/hills';
@@ -255,6 +256,11 @@ export function createWorldHost(o: HostOptions) {
   {
     const n = markHandPlaced(world);
     if (n) console.log(`Marked ${n} buildings placed by hand before they were marked so`);
+  }
+  // Corner buildings their side-street wing left as stumps before 25 November: laid out again (cornerRepair.ts).
+  if (saved) {
+    const t = performance.now(), fixed = repairCornerStumps(world);
+    if (fixed.length) console.log(`Rebuilt ${fixed.length} corner buildings left as stumps (${Math.round(performance.now() - t)} ms): ${fixed.slice(0, 20).join(', ')}${fixed.length > 20 ? ', ...' : ''}`);
   }
   // A highway in Brooklyn built twice, half of it nobody's: see brooklynRepair.ts.
   if (saved && mapId() === 'nyc') {

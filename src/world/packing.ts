@@ -239,23 +239,37 @@ const standing = (k: Block) => (k.y0 ?? 0) === 0 && k.h >= 2.5 && Math.min(k.w, 
  * cornice) and the parking and paving the wing stands on give way.
  */
 export function cornerWing(b: Building, su: 1 | -1): void {
-  const main = b.blocks.filter(standing);
+  // (its body: what stands on the ground, or on posts or a podium a storey or so up; not a post, a pier or a fence)
+  const body = (k: Block) => k.h >= 2.5 && Math.min(k.w, k.d) >= 4 && (k.y0 ?? 0) <= 6;
+  const main = b.blocks.filter((k) => body(k) && (k.y0 ?? 0) === 0).length ? b.blocks.filter(body) : b.blocks.filter(standing);
   if (!main.length) return;
   const end = main.reduce((a, k) => (su * (k.u + su * k.w / 2) > su * (a.u + su * a.w / 2) ? k : a));
-  if (!end.taper) {
-    const front = end.v - end.d / 2, to = 0.3;
-    if (front > to + 0.2) {
-      const over = (k: Block) => k !== end && Math.abs(k.u - end.u) < (k.w + end.w) / 2 - 0.05 && k.v - k.d / 2 < front + 1.2 && ((k.y0 ?? 0) > 0 || !standing(k));
+  // The storeys that stand on the end unit (a body over its base, a tower over its podium, a slab over its posts): with any, the unit is
+  // a base and stays as it is; brought forward, it was what they were taken away for (24 November: a whole slab, tower or set of floors
+  // went, as everything raised in front of the base's back was, and the corner building stood as a stump).
+  const top = (k: Block) => (k.y0 ?? 0) + k.h;
+  const overEnd = (k: Block) => Math.abs(k.u - end.u) < (k.w + end.w) / 2 - 0.05 && Math.abs(k.v - end.v) < (k.d + end.d) / 2 - 0.05;
+  const storeys = b.blocks.filter((k) => k !== end && overEnd(k) && (k.y0 ?? 0) >= top(end) - 0.5 && k.h >= 2.5 && k.w * k.d >= 0.25 * end.w * end.d);
+  // (nor is it brought forward past another part of the building standing in front of it: a podium, the main block before a back wing)
+  const front = end.v - end.d / 2, to = 0.3;
+  const behind = b.blocks.some((k) => k !== end && body(k) && Math.abs(k.u - end.u) < (k.w + end.w) / 2 - 0.05 && k.v - k.d / 2 < front - 0.5);
+  if (!end.taper && (end.y0 ?? 0) === 0 && !storeys.length && !behind) {
+    if (front > to + 0.5) { // (not for a few centimetres: brought that little way, its front met a turret's or a bay's, and they fought)
+      // (what stood in front of it, and only that: a stoop, a bay, a cornice; nothing reaching back past its front)
+      const over = (k: Block) => k !== end && Math.abs(k.u - end.u) < (k.w + end.w) / 2 - 0.05 && k.v + k.d / 2 < front + 1.2 && ((k.y0 ?? 0) > 0 || !standing(k));
       b.blocks = b.blocks.filter((k) => !over(k));
       end.d += front - to;
       end.v -= (front - to) / 2;
+      // (and the trees of the front garden it now stands in go)
+      if (b.trees) b.trees = b.trees.filter((t) => !(Math.abs(t.u - end.u) < end.w / 2 + 0.5 && Math.abs(t.v - end.v) < end.d / 2 + 0.5));
     }
   }
   const ww = Math.min(9, Math.max(6, b.w * 0.3)), u = su * (b.w / 2 - ww / 2 - 0.1);
   const inWing = (k: { u: number; w: number }) => Math.abs(k.u - u) < (k.w + ww) / 2 - 0.05;
   const v0 = Math.max(...main.filter(inWing).map((k) => k.v + k.d / 2), end.v - end.d / 2), v1 = b.d - 0.1;
   if (v1 - v0 < 4) return;
-  const h = Math.max(3.2, Math.floor(end.h / 3.2) * 3.2);
+  // (as tall as the building at that end: the end unit and what stands on it)
+  const h = Math.max(3.2, Math.floor(Math.max(top(end), ...storeys.map(top)) / 3.2) * 3.2);
   b.blocks.push({ u, v: (v0 + v1) / 2, w: ww, d: v1 - v0, h, color: end.color, roof: 'flat' });
   // (the paving it stands on is cut back to beside it, and the parked cars there go)
   const edge = su * (b.w / 2 - ww - 0.2);

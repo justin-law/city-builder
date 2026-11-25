@@ -7,6 +7,7 @@ import { forceRegion, keepsGlobal, OUT_OF_REGION_CHANCE, REGIONS, setStyleKeepOu
 import type { SizeId } from '../src/world/sizes';
 import { World } from '../src/world/world';
 import { Palette, packLot, unpackLot } from '../src/world/savePack';
+import { cornerWing } from '../src/world/packing';
 
 // The apartment variety pass (24 November): eight more apartment styles (layouts/apartments.ts), picked by region and lot size.
 
@@ -115,6 +116,8 @@ const far = (b: Building, level: number) => {
   const geo = [...buildingParts([b]).values()][0].lod!(level) as unknown as { getAttribute(n: string): { array: ArrayLike<number> } };
   return { P: geo.getAttribute('position').array, C: geo.getAttribute('color').array };
 };
+/** What stands over 4 m (m³): a corner lot's wing must leave it, 24 November in Santo Domingo, where corner buildings stood as stumps. */
+const mass = (b: Building) => b.blocks.filter((k) => k.h >= 2).reduce((s, k) => s + k.w * k.d * Math.max(0, (k.y0 ?? 0) + k.h - Math.max(4, k.y0 ?? 0)), 0);
 /** The building as a save, or a shared-world player, gets it: every block to the centimetre (savePack.ts, the server's packed lots). */
 const roundTrip = (b: Building): Building => { const p = new Palette(); return unpackLot(JSON.parse(JSON.stringify(packLot(b, p))), p.list); };
 
@@ -255,6 +258,15 @@ describe('apartment variety', () => {
         for (const level of [1, 2]) if (zFights(b, far(b, level))) bad.push(`${say}: faces fight in the far mesh ${level}`);
         if (zFights(back)) bad.push(`${say}: faces fight after the round trip`);
         if (JSON.stringify(faults(back)) !== JSON.stringify(faults(b))) bad.push(`${say}: the round trip changed it: ${faults(back).join('; ')}`);
+        // On a corner lot (packing.ts cornerWing: a wing down the side street): all of it still there, and still sound.
+        for (const su of [-1, 1] as const) {
+          const c = JSON.parse(JSON.stringify(b)) as Building;
+          c.id = 680000 + n * 2 + (su > 0 ? 1 : 0);
+          cornerWing(c, su);
+          if (mass(c) < mass(b) * 0.95) bad.push(`${say}: on a corner (${su}) it lost ${Math.round(100 - (100 * mass(c)) / mass(b))}% of what stands over 4 m`);
+          for (const f of faults(c)) bad.push(`${say}: on a corner (${su}): ${f}`);
+          if (zFights(c)) bad.push(`${say}: on a corner (${su}): faces fight`);
+        }
       }
     }
     expect(bad.slice(0, 20)).toEqual([]);
