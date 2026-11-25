@@ -540,7 +540,8 @@ hud.detail = (v) => {
 let buildingLod = 0, vehicleLod = 0, closeLod = 0;
 /** Phones keep the buildings' detail (windows, roofs) twice as far out as the slider alone would (Justin's call). */
 const PHONE_BUILDING_REACH = matchMedia('(pointer: coarse)').matches ? 2 : 1;
-// Graphics (P, or Settings): High, Medium or Low (see View.graphics), remembered in this browser. Phones start on Low.
+// Graphics (P, or Settings): High, Medium or Low (see View.graphics). Everyone starts on Low (Justin, 25 November: Medium looked
+// no quicker, and slower computers were under 20 a second); a level picked by hand is remembered in this browser.
 // Low leaves out the ground shadows and what is only there for the look: streetlights, people on the sidewalks,
 // smoke, ships, planes and trains, rooftop signs and lane lines; trees are the one-shape kind, cars the plainest.
 let low = false;
@@ -549,12 +550,15 @@ view.onGraphics = (g) => {
   shadows.visible = !low;
   for (const o of [streetlights.group, life.group, freight.group, signs]) o.visible = !low;
   trees.cheap = low;
-  try { localStorage.setItem('graphics', g); } catch { /* (no storage) */ }
+  // (the old 'graphics' key was written on every visit, so it holds High for anyone who never chose: only a level picked by hand counts)
+  if (graphicsPicked) try { localStorage.setItem('graphicsPick', g); } catch { /* (no storage) */ }
 };
+let graphicsPicked = false;
 {
   let g: string | null = null;
-  try { g = localStorage.getItem('graphics'); } catch { /* (no storage) */ }
-  view.setGraphics(g === 'high' || g === 'medium' || g === 'low' ? g : matchMedia('(pointer: coarse)').matches ? 'low' : 'high');
+  try { g = localStorage.getItem('graphicsPick'); } catch { /* (no storage) */ }
+  view.setGraphics(g === 'high' || g === 'medium' || g === 'low' ? g : 'low');
+  graphicsPicked = true;
 }
 const minimap = new Minimap(document.getElementById('minimap') as HTMLCanvasElement, world, view, () => tools.refresh());
 // The map of the region: any size, by its window's grip, or flipped between small and big by M (ui/mapWindow.ts).
