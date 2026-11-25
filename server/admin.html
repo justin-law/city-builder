@@ -99,6 +99,8 @@
   .report:first-child { border-top: 0; padding-top: 0; }
   .report .note { margin: 6px 0; white-space: pre-wrap; }
   .pic { display: block; max-width: 320px; width: 100%; max-height: 200px; object-fit: cover; border-radius: 8px; margin: 6px 0; background: var(--edge); }
+  .fbtext { white-space: pre-wrap; }
+  .report.fbdone { opacity: 0.6; }
   .pics { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 12px; }
   .pics .pic { max-width: 100%; aspect-ratio: 16 / 10; margin: 0 0 4px; }
   .group { border-top: 1px solid var(--line); padding: 12px 0; }
@@ -160,6 +162,7 @@
     <a href="#groups" data-v="groups">Friend groups</a>
     <a href="#towns" data-v="towns">Towns &amp; metros</a>
     <a href="#moderation" data-v="moderation">Moderation <span class="badge zero" id="nReports">0</span></a>
+    <a href="#feedback" data-v="feedback">Feedback <span class="badge zero" id="nFeedback">0</span></a>
     <a href="#health" data-v="health">Health &amp; log</a>
     <div class="foot"><span id="liveSide"></span><br><a href="/">Back to the game</a></div>
   </nav>
@@ -187,7 +190,7 @@ const cityLink = (id, name) => `<a href="#city/${encodeURIComponent(id)}">${esc(
 let O = null;          // the overview, as last fetched (/api/admin/overview: wakes nothing)
 let C = null;          // the open city's page (/api/admin/state?shard=: wakes it)
 let failed = false;
-const ui = { people: { q: '', f: 'all', more: 0 }, towns: { q: '' }, cities: { q: '' } };
+const ui = { people: { q: '', f: 'all', more: 0 }, towns: { q: '' }, cities: { q: '' }, feedback: { q: '', f: 'open' } };
 
 // ------------------------------------------------------------ notes and questions
 let noteTimer = 0;
@@ -228,7 +231,7 @@ async function loadCity(id) {
 
 // ------------------------------------------------------------ the views
 const route = () => { const h = decodeURIComponent(location.hash.slice(1)); const [v, ...rest] = h.split('/'); return { view: v || 'overview', arg: rest.join('/') }; };
-const views = { overview, cities, city, people, groups, towns, moderation, health };
+const views = { overview, cities, city, people, groups, towns, moderation, feedback, health };
 const keepCity = new Set();   // sleeping cities woken on purpose this visit
 
 function header(title, sub, crumbs) {
@@ -240,6 +243,8 @@ function render() {
   for (const a of document.querySelectorAll('nav.side a[data-v]')) a.classList.toggle('on', a.dataset.v === view || (view === 'city' && a.dataset.v === 'cities'));
   $('nReports').textContent = O?.reports?.length ?? 0;
   $('nReports').classList.toggle('zero', !O?.reports?.length);
+  $('nFeedback').textContent = O?.feedbackOpen ?? 0;
+  $('nFeedback').classList.toggle('zero', !O?.feedbackOpen);
   const down = O?.cities?.filter((c) => c.state === 'down').length ?? 0;
   $('nCities').textContent = down; $('nCities').classList.toggle('zero', !down); $('nCities').title = down ? `${down} down` : '';
   $('liveSide').textContent = O ? `${plural(O.people.filter((p) => p.online).length, 'player')} online` : '';
@@ -419,6 +424,37 @@ function moderation() {
       <p class="help">${plural(O.bans.ips ?? 0, 'address', 'addresses')} and ${plural(O.bans.devices ?? 0, 'device')} banned with them.</p></section></div>`;
 }
 
+const FB_KIND = { bug: ['Bug', 'bad'], idea: ['Idea', 'info'], other: ['Other', 'warn'] };
+function feedback() {
+  const F = ui.feedback, all = O.feedback ?? [];
+  const counts = { open: all.filter((f) => !f.done).length, done: all.filter((f) => f.done).length, all: all.length };
+  const q = F.q.trim().toLowerCase();
+  const list = all.filter((f) => (F.f === 'all' || (F.f === 'done') === !!f.done) && (!q || `${f.text} ${f.name} ${f.city ?? ''} ${f.kind}`.toLowerCase().includes(q)));
+  const shot = (f) => `/api/admin/feedback/${esc(f.id)}.jpg${qs()}`;
+  const row = (f) => {
+    const [kind, tone] = FB_KIND[f.kind] ?? FB_KIND.other;
+    const device = [f.screen, f.fps != null && `${Math.round(f.fps)} fps${f.slowMs != null ? ` (slowest 1% ${Math.round(f.slowMs)} ms)` : ''}`, f.graphics && `${f.graphics} graphics`, f.build && `build ${f.build}`].filter(Boolean).map(esc).join(' · ');
+    return `<div class="report${f.done ? ' fbdone' : ''}">
+      <div><span class="chip ${tone}">${kind}</span> <b>${esc(f.name)}</b>${f.guest ? ' <small>guest</small>' : ''} <small>· ${ago(f.at)} (${esc(new Date(f.at).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' }))})${f.city ? ` · in ${cityLink(f.city, cityName(f.city))}` : ''}${f.where?.street ? ' · in Street View' : ''}${f.where && !f.link ? ` at ${Math.round(f.where.x)}, ${Math.round(f.where.y)}` : ''}</small></div>
+      <div class="note fbtext">${esc(f.text)}</div>
+      ${f.shot ? `<a href="${shot(f)}" target="_blank"><img class="pic" loading="lazy" src="${shot(f)}" alt="Their screenshot"></a>` : ''}
+      ${device ? `<div><small>${device}</small></div>` : ''}
+      ${f.ua ? `<div class="id" title="Browser">${esc(f.ua)}</div>` : ''}
+      ${f.done ? `<div><small><b>Done</b> ${ago(f.done.at)}${f.done.note ? `: ${esc(f.done.note)}` : ''}</small></div>` : ''}
+      <div class="acts" style="margin-top:8px">
+        ${f.link ? `<a class="btn" href="${esc(f.link)}" target="_blank">Go there in the game</a>` : ''}
+        ${f.done ? `<button data-do="feedback-open" data-feedback="${esc(f.id)}">Open again</button>` : `<button data-do="feedback-done" data-feedback="${esc(f.id)}">Mark done…</button>`}
+        <button class="danger" data-do="feedback-delete" data-feedback="${esc(f.id)}" data-who="${esc(f.name)}">Delete</button>
+      </div></div>`;
+  };
+  return header('Feedback', 'Bugs and ideas players sent from the Feedback tab on the right of the game, newest first, with where they were and what they play on.') + `
+    <div class="grid"><section class="card wide">
+      <div class="tools" style="margin-bottom:8px"><div class="seg">${[['open', 'Open'], ['done', 'Done'], ['all', 'All']].map(([k, l]) => `<button data-ffilter="${k}" class="${F.f === k ? 'on' : ''}">${l} <small>${num(counts[k])}</small></button>`).join('')}</div>
+        <input type="search" id="fbQ" placeholder="Find words, a player or a city" value="${esc(F.q)}"></div>
+      <div>${list.length ? list.slice(0, 100).map(row).join('') + (list.length > 100 ? `<p class="help">${num(list.length - 100)} older not shown: search to find them.</p>` : '') : `<div class="empty">${all.length ? 'Nothing here.' : 'No feedback yet.'}</div>`}</div>
+      <p class="help">Each player or address can send 4 in ten minutes and 20 a day. The newest 1000 are kept; screenshots are left out while the disk is nearly full.</p></section></div>`;
+}
+
 function reportHtml(r) {
   const first = r.suspects.length ? Math.min(...r.suspects.map((x) => x.first)) - 1000 : r.at - 3600_000;
   const cityAttrs = `data-city="${esc(r.city)}" data-report="${r.id}"`;
@@ -478,11 +514,14 @@ const ACTS = {
   'undo-player': async (b) => (await ask(`Take away everything ${b.who} made in ${b.cityname ?? cityName(b.city)} (roads, buildings, zoning, lines)? The city is backed up first.`, { go: 'Undo all', danger: true })) && { act: 'undo-player', id: b.id },
   'photo-delete': async (b) => (await ask(`Take ${b.who === 'the reported' ? 'this' : b.who + "'s"} photo down for everyone?`, { go: 'Take down', danger: true })) && { act: 'photo-delete', photo: b.photo },
   rollback: async (b) => (await ask(`Take away everything anyone made within 200 m of this spot in ${cityName(b.city)} since ${new Date(Number(b.since)).toLocaleString()}? The city is backed up first.`, { go: 'Roll back', danger: true })) && { act: 'rollback', x: Number(b.x), y: Number(b.y), since: Number(b.since), r: 200 },
+  'feedback-done': async (b) => { const v = await ask('Mark this feedback done. What was done (optional):', { input: '', go: 'Mark done' }); return $('ask').returnValue === 'yes' ? { act: 'feedback-done', feedback: b.feedback, ...(v ? { value: v } : {}) } : null; },
+  'feedback-open': async (b) => ({ act: 'feedback-open', feedback: b.feedback }),
+  'feedback-delete': async (b) => (await ask(`Delete ${b.who}'s feedback for good?`, { go: 'Delete', danger: true })) && { act: 'feedback-delete', feedback: b.feedback },
   resolve: async () => { const v = await ask('Close this report. What was done?', { input: 'Looked at: nothing to do.', go: 'Close report' }); return v ? { act: 'resolve', what: v } : null; },
 };
 const cityName = (id) => O?.cities.find((c) => c.id === id)?.name ?? id;
 /** Actions about an account, a group or a named place are the server's, whatever city; the rest are a city's own. */
-const FRONT = new Set(['kick', 'merge-player', 'reset', 'delete', 'ban', 'unban', 'pin-remove', 'group-remove', 'announce-all']);
+const FRONT = new Set(['kick', 'merge-player', 'reset', 'delete', 'ban', 'unban', 'pin-remove', 'group-remove', 'announce-all', 'feedback-done', 'feedback-open', 'feedback-delete']);
 
 document.addEventListener('click', async (e) => {
   for (const m of document.querySelectorAll('details.menu[open]')) if (!m.contains(e.target)) m.open = false;
@@ -490,6 +529,8 @@ document.addEventListener('click', async (e) => {
   if (go && !e.target.closest('a,button')) { location.hash = go.dataset.go; return; }
   const f = e.target.closest('[data-filter]');
   if (f) { ui.people.f = f.dataset.filter; ui.people.more = 0; render(); return; }
+  const ff = e.target.closest('[data-ffilter]');
+  if (ff) { ui.feedback.f = ff.dataset.ffilter; render(); return; }
   if (e.target.closest('[data-more]')) { ui.people.more += 200; render(); return; }
   const w = e.target.closest('[data-wake]');
   if (w) { keepCity.add(w.dataset.wake); C = null; render(); await loadCity(w.dataset.wake); await loadOverview(); render(); return; }
@@ -510,6 +551,7 @@ document.addEventListener('input', (e) => {
   if (e.target.id === 'peopleQ') { ui.people.q = e.target.value; ui.people.more = 0; render(); }
   if (e.target.id === 'townQ') { ui.towns.q = e.target.value; render(); }
   if (e.target.id === 'cityQ') { ui.cities.q = e.target.value; render(); }
+  if (e.target.id === 'fbQ') { ui.feedback.q = e.target.value; render(); }
 });
 
 async function refresh() {

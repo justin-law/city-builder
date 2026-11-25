@@ -22,7 +22,8 @@ import { PlaneConnection, splitId, setOneWayTypes } from './planeConnection';
 import { ROAD_TYPES } from '../net/roadTypes';
 import type { FromServer, GroupInfo, PlayerInfo } from './protocol';
 import { clientRules } from './shared';
-import { SharedShell } from '../ui/sharedShell';
+import { SharedShell, spotUrl } from '../ui/sharedShell';
+import { FeedbackTab } from '../ui/feedback';
 import { Blueprint } from '../ui/blueprint';
 import type { MapView } from '../ui/towns';
 import type { LineRides } from '../ui/lineStats';
@@ -188,6 +189,7 @@ export async function joinRegion(g: Game): Promise<void> {
   let players: PlayerInfo[] = [], wasOk = false, id = '', name = '';
   /** The shared world's map-app screen (made when the server says it plays by the shared rules). */
   let shell: SharedShell | null = null;
+  let feedbackTab: FeedbackTab | null = null;
   /** The player's friend group, as the server last said (kept for the shell, which may not be made yet). */
   let group: GroupInfo | null = null;
   /** The blueprint being drafted there (made with the shell). */
@@ -413,6 +415,13 @@ export async function joinRegion(g: Game): Promise<void> {
             hud.lineShowing = (line) => sh.showsLine(line);
             hud.legendSink = (html) => sh.drawViewKey(html);
             hud.escapeLayers = () => sh.escapeLayers();
+            // (the Feedback tab on the right: bugs and ideas, read in City Hall)
+            feedbackTab ??= new FeedbackTab({
+              api, token, view,
+              city: () => plane ? plane.cellNameAt(view.street ?? view.target) : shard ?? undefined,
+              link: () => spotUrl(view),
+              perf: () => hud.lastPerf,
+            });
             shell.welcome(m.name, !!m.guest, newGuest);
             shell.group(group);
             // (a browser on one city alone hears of its group only when it asks; on the plane the world line has said already: twice does no harm)

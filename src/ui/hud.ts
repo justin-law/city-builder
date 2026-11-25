@@ -47,7 +47,7 @@ import { placeToast, type Box } from './toastPlace';
 const TOAST_CLEAR = [
   '#sw .sw-top', '#sw .sw-energy', '#sw .sw-controls', '#sw .sw-layerpop', '#sw .sw-build', '#sw .sw-sheet', '#sw .sw-jsheet',
   '#sw .sw-toolbar', '#sw .sw-bopts', '#sw .sw-heights', '#sw .sw-card', '#sw .sw-nameit', '#sw .sw-menu', '#sw .sw-bp',
-  '#sw .sw-bkey', '#sw .sw-side', '#sw .sw-pthen', '#sw .sw-far', '.tour', '#modal .card',
+  '#sw .sw-bkey', '#sw .sw-side', '#sw .sw-pthen', '#sw .sw-far', '#fb-tab', '#fb-panel', '.tour', '#modal .card',
   '#topbar > *', '#leftcol > .panel', '.sheet', '#help', '#viewMenu', '#sizeMenu', '#bottom > *', '#corner > *',
   '#street .st-back', '#street .st-compass', '#street .st-walk', '#street .st-cam', '#street .sm-map',
 ].join(', ');
@@ -1323,7 +1323,11 @@ export class Hud {
     try { localStorage.setItem('fps', on ? '1' : '0'); } catch { /* (no storage) */ }
   }
 
+  /** The frame rate as last shown (the Feedback tab sends it along with a bug). */
+  lastPerf: { fps: number; slowMs: number } | null = null;
+
   update(perf: { fps: number; slowMs: number; mainMs: number; simMs: number; calls: number; tris: number }): void {
+    this.lastPerf = perf;
     const s = this.stats;
     if (s) {
       const [day, time] = clockLabel(s.clock).split(' ');

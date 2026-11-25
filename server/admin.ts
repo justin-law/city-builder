@@ -23,6 +23,8 @@ export interface AdminContext {
   act(a: Record<string, unknown>, url: URL): string | Promise<string>;
   /** The save file, for downloading. */
   saveFile(url: URL): string | Promise<string>;
+  /** A feedback screenshot's file (feedback.ts), by its id, or null. */
+  feedbackShot?(id: string): string | null;
 }
 
 const KEY = process.env.ADMIN_KEY ?? '';
@@ -75,6 +77,13 @@ export function handleAdmin(req: http.IncomingMessage, res: http.ServerResponse,
     res.setHeader('Content-Type', 'application/json');
     res.setHeader('Content-Disposition', 'attachment; filename="region.json"');
     void (async () => ctx.saveFile(url))().then((s) => res.end(s), (e: unknown) => { res.statusCode = 503; res.end(JSON.stringify({ error: String(e) })); });
+  } else if (p.startsWith('/api/admin/feedback/') && p.endsWith('.jpg')) {
+    const f = ctx.feedbackShot?.(p.slice('/api/admin/feedback/'.length, -4)) ?? null;
+    if (!f) { res.statusCode = 404; res.end('Not found'); return true; }
+    res.setHeader('Content-Type', 'image/jpeg');
+    // (a screenshot never changes, and the page redraws every 5 s: kept, not fetched again)
+    res.setHeader('Cache-Control', 'private, max-age=604800, immutable');
+    fs.createReadStream(f).pipe(res);
   } else if (p === '/api/admin/do' && req.method === 'POST') {
     let body = '';
     req.on('data', (d) => { body += d; if (body.length > 65536) req.destroy(); });

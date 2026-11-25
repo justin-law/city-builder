@@ -932,3 +932,35 @@ body.shared #modal .acts button:hover { background: #1765cc; }
 /* The name prompt waits while a place card is open (they share the corner); the map credits keep off the Build sheet on a phone. */
 #sw.card-open .sw-nameit { display: none; }
 @media (max-width: 720px) { body:has(#sw.sheet-open) #map-credit { display: none !important; } }
+
+/* The Feedback tab (src/ui/feedback.ts): a small tab on the right edge, above the Build button, and its form. */
+#fb-tab { position: fixed; right: 0; bottom: calc(112px + env(safe-area-inset-bottom)); z-index: 24; display: flex; align-items: center; gap: 6px; padding: 12px 6px 10px; border: 0; border-radius: 10px 0 0 10px; background: #ffffff; color: #1f2733; box-shadow: 0 2px 6px rgba(31, 39, 51, 0.18), 0 1px 2px rgba(31, 39, 51, 0.12); writing-mode: vertical-rl; transform: rotate(180deg); font: 600 13px 'Barlow', 'Segoe UI', system-ui, sans-serif; letter-spacing: 0.02em; cursor: pointer; }
+#fb-tab svg { width: 16px; height: 16px; transform: rotate(90deg); fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+#fb-tab:hover, #fb-tab.on { background: #e8f0fe; color: #1a73e8; }
+body:not(.shared) #fb-tab, body:not(.shared) #fb-panel { display: none; }
+#fb-panel { position: fixed; right: calc(44px + env(safe-area-inset-right)); bottom: calc(24px + env(safe-area-inset-bottom)); z-index: 40; width: min(380px, calc(100vw - 32px)); box-sizing: border-box; max-height: calc(100dvh - 48px); overflow: hidden auto; padding: 16px 18px 18px; background: #ffffff; color: #1f2733; border-radius: 16px; box-shadow: 0 6px 24px rgba(31, 39, 51, 0.25); font-family: 'Barlow', 'Segoe UI', system-ui, sans-serif; }
+#fb-panel.hidden { display: none; }
+#fb-panel h3 { margin: 0 40px 4px 0; font-size: 19px; }
+#fb-panel .fb-sub { margin: 0 0 12px; color: #6b7484; font-size: 14px; line-height: 1.35; }
+#fb-panel .fb-x { position: absolute; top: 10px; right: 10px; width: 32px; height: 32px; border: 0; border-radius: 50%; background: #f1f3f6; font-size: 20px; line-height: 1; cursor: pointer; color: inherit; }
+#fb-panel .fb-kinds { display: flex; gap: 6px; margin-bottom: 10px; }
+#fb-panel .fb-kinds label { flex: 1; }
+#fb-panel .fb-kinds input { position: absolute; opacity: 0; pointer-events: none; }
+#fb-panel .fb-kinds span { display: block; padding: 7px 0; border-radius: 18px; background: #f1f3f6; text-align: center; font-size: 14px; font-weight: 600; cursor: pointer; }
+#fb-panel .fb-kinds input:checked + span { background: #e8f0fe; color: #1a73e8; box-shadow: inset 0 0 0 1.5px #1a73e8; }
+#fb-panel .fb-kinds input:focus-visible + span { outline: 2px solid #1a73e8; outline-offset: 2px; }
+#fb-panel textarea { display: block; width: 100%; box-sizing: border-box; min-height: 110px; padding: 10px 12px; border: 1px solid #d5dae1; border-radius: 10px; font: inherit; font-size: 16px; color: inherit; resize: vertical; }
+#fb-panel textarea:focus { outline: 0; border-color: #1a73e8; box-shadow: 0 0 0 2px rgba(26, 115, 232, 0.2); }
+#fb-panel .fb-shot { display: flex; align-items: center; gap: 10px; margin-top: 10px; font-size: 14px; cursor: pointer; }
+#fb-panel .fb-shot img { width: 96px; height: 60px; object-fit: cover; border-radius: 6px; background: #e8ebef; }
+#fb-panel .fb-err { margin: 10px 0 0; color: #c5221f; font-size: 14px; }
+#fb-panel .fb-acts { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+#fb-panel .fb-acts button { height: 40px; padding: 0 18px; border: 0; border-radius: 20px; background: #f1f3f6; font: inherit; font-weight: 600; font-size: 15px; color: inherit; cursor: pointer; }
+#fb-panel .fb-acts .fb-send { background: #1a73e8; color: #fff; }
+#fb-panel .fb-acts .fb-send:disabled { opacity: 0.6; cursor: default; }
+@media (max-width: 720px), (max-height: 500px) and (pointer: coarse) {
+  #fb-tab { bottom: calc(104px + env(safe-area-inset-bottom)); padding: 10px 5px 8px; font-size: 12px; }
+  /* (a phone: out of the way while a tool is in hand or a sheet is up; the form is a bottom sheet) */
+  body:has(#sw.tool-on, #sw.card-open) #fb-tab { display: none; }
+  #fb-panel { left: 0; right: 0; bottom: 0; width: auto; max-height: 85dvh; border-radius: 18px 18px 0 0; padding-bottom: calc(18px + env(safe-area-inset-bottom)); }
+}

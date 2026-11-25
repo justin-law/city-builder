@@ -36,6 +36,7 @@ import { handleAdmin, serverLog, type AdminContext } from './admin';
 import { Backups } from './backups';
 import { capCaches, diskLimit, makeRoom, shortText, softLimit, type Short } from './diskBudget';
 import { Energy } from './energy';
+import { FeedbackBox } from './feedback';
 import { carryOn, faults, slowTick, steady } from './faults';
 import { insane } from './sane';
 import { AHEAD, Cells } from './cells';
@@ -149,6 +150,8 @@ export async function startFront(o: FrontOptions): Promise<Front> {
   /** The places players have named: everybody's, whichever cells they are looking at. */
   const pins = new Pins(DATA);
   const spawns = new Spawns();
+  /** Bugs and ideas players sent from the Feedback tab (feedback.ts), read in City Hall. */
+  const feedback = new FeedbackBox(DATA);
   /** What the worlds last said about their towns. */
   const places = new Places(DATA);
   const lookedAt = new Map<string, number>();
@@ -596,6 +599,7 @@ export async function startFront(o: FrontOptions): Promise<Front> {
       return;
     }
     if (what === 'clientError') { clientError(req, res); return; }
+    if (what === 'feedback') { sendFeedback(req, res); return; }
     if (what === 'places') { placeSearch(req, res); return; }
     if (req.method !== 'POST') { res.statusCode = 405; res.end('{}'); return; }
     let body = '';
@@ -704,6 +708,31 @@ export async function startFront(o: FrontOptions): Promise<Front> {
     }));
   }
 
+  /**
+   * POST /api/feedback: a bug or an idea from the Feedback tab (src/ui/feedback.ts), with the player's session token. Kept for
+   * City Hall's Feedback section (feedback.ts), so many a while from one player or address.
+   */
+  function sendFeedback(req: http.IncomingMessage, res: http.ServerResponse): void {
+    if (req.method !== 'POST') { res.statusCode = req.method === 'OPTIONS' ? 200 : 405; res.end('{}'); return; }
+    const ip = String(req.headers['x-forwarded-for'] ?? req.socket.remoteAddress ?? '').split(',')[0].trim();
+    const answer = (ok: boolean, text: string) => res.end(JSON.stringify({ ok, text }));
+    // (a screenshot is a few hundred KB as base64: more than a megabyte isn't one of ours)
+    let body = '', size = 0;
+    req.on('data', (d: Buffer) => { size += d.length; if (size <= 1 << 20) body += d; else req.destroy(); });
+    req.on('end', () => guarded(res, 'POST /api/feedback', () => {
+      let m: Record<string, unknown> | null;
+      try { m = JSON.parse(body) as Record<string, unknown> | null; } catch { m = null; }
+      if (!m || typeof m !== 'object') { res.statusCode = 400; answer(false, 'That could not be read.'); return; }
+      const who = accounts.check(m.token);
+      if (!who) { answer(false, 'Sign in again to send feedback.'); return; }
+      if (who.banned || moderation.bannedFrom(ip)) { answer(false, 'Banned players cannot send feedback.'); return; }
+      const r = feedback.add(who, m, [`ip:${ip}`], disk.over);
+      if (typeof r === 'string') { answer(false, r); return; }
+      console.log(`Feedback (${r.kind}) from ${r.name}${r.city ? ` in ${r.city}` : ''}: ${r.text.replace(/\s+/g, ' ').slice(0, 120)}`);
+      answer(true, 'Thanks! Your feedback went straight to the developer.');
+    }));
+  }
+
   /** GET /api/places?q=lond&near=lat,lon: real places by name (realPlaces.ts), for the search bar. */
   const realPlaces = new RealPlacesSearch(), placeAsks = new Map<string, { at: number; n: number }>();
   function placeSearch(req: http.IncomingMessage, res: http.ServerResponse): void {
@@ -778,6 +807,7 @@ export async function startFront(o: FrontOptions): Promise<Front> {
         bans: { ...moderation.bans, accounts: all.filter((a) => a.banned).map((a) => ({ id: a.id, name: a.name, ...a.banned! })) },
         reports: peeked.flatMap(([s, m]) => (m?.reports ?? []).map((r) => ({ ...r, city: s.id, cityName: s.entry.name }))).sort((a, b) => b.at - a.at),
         photos: peeked.flatMap(([s, m]) => (m?.photos ?? []).map((p) => ({ ...p, city: s.id, cityName: s.entry.name }))).sort((a, b) => b.at - a.at).slice(0, 40),
+        feedback: feedback.list().slice(0, 300), feedbackOpen: feedback.open,
         health: {
           uptime: process.uptime(), rssMb: Math.round(mem.rss / 1e6), heapMb: Math.round(mem.heapUsed / 1e6), limitMb: MEMORY_LIMIT ? Math.round(MEMORY_LIMIT / 1e6) : null,
           browsers: lines.size, sockets: conns.size, awake: list.filter((s) => s.state === 'ready' || s.state === 'loading').length, maxAwake: o.maxAwake ?? MAX_AWAKE,
@@ -791,6 +821,7 @@ export async function startFront(o: FrontOptions): Promise<Front> {
     },
     // (a city that is down or asleep: its last save, as it is on the disk. On 2026-11-14 New York stayed down for days, running
     // out of memory on every start, and the copy needed to find out why could only come from a city that was up)
+    feedbackShot: (id) => feedback.picture(id),
     saveFile: (url) => {
       const s = shardOf(url);
       if (!s) return Promise.reject(new Error('No such city.'));
@@ -804,6 +835,13 @@ export async function startFront(o: FrontOptions): Promise<Front> {
       switch (a.act) {
         case 'pin-remove': { const p = pins.get(id); if (!p || !pins.remove(id)) throw new Error('No such place.'); pinsChanged([], [id]); return `${p.name} is off the map.`; }
         case 'kick': close(); for (const l of lines) if (l.id === id) l.ws.close(); return `${name} disconnected (they can come straight back).`;
+        // (feedback from the Feedback tab: looked at, open again, or gone)
+        case 'feedback-done': case 'feedback-open': {
+          const f = feedback.setDone(String(a.feedback ?? ''), a.act === 'feedback-done', typeof a.value === 'string' ? a.value : undefined);
+          if (!f) throw new Error('No such feedback.');
+          return a.act === 'feedback-done' ? `Marked done: ${f.name}'s ${f.kind}.` : `Open again: ${f.name}'s ${f.kind}.`;
+        }
+        case 'feedback-delete': if (!feedback.remove(String(a.feedback ?? ''))) throw new Error('No such feedback.'); return 'Feedback deleted.';
         // (a friend group: a member taken out, as if they had left; the last to go ends it)
         case 'group-remove': {
           const g = groups.of(id);

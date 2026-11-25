@@ -226,6 +226,8 @@ export class PlaneConnection {
     this.line.send({ type: 'edit', wx: this.window.x, wy: this.window.y, wk: this.window.k, cmd: c, ...(cell ? { cell } : {}) });
   }
 
+  /** Which cell (the city's id) a spot in the window is in. */
+  cellNameAt(p: V2): string { return cellId(cellAt(windowToPlane(this.window, p))); }
   private linkOfId(id: number): Link | null { return this.linkOfSlot(splitId(id).slot); }
   private linkOfSlot(slot: number): Link | null { for (const l of this.links.values()) if (l.slot === slot) return l; return null; }
   private linkAt(p: V2): Link | null {
