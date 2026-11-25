@@ -689,6 +689,26 @@ export class RoadNetwork {
   }
 
   /**
+   * Move nodes to new places (the Move tool: world/moveRoad.ts), the segments meeting them reshaped to follow (see
+   * followEnds): a straight road stays straight, a curve keeps its heading where it meets each node.
+   */
+  moveNodes(to: ReadonlyMap<number, V2>): void {
+    const touched = new Map<number, RSeg>();
+    for (const id of to.keys()) for (const s of this.segsAt(id)) touched.set(s.id, s);
+    const was = new Map([...touched.values()].map((s) => [s.id, this.cubic(s)]));
+    for (const s of touched.values()) this.segGone(s.id);
+    for (const [id, p] of to) { const n = this.nodes.get(id); if (n) { n.x = p.x; n.y = p.y; } }
+    for (const s of touched.values()) {
+      const c = followEnds(was.get(s.id)!, to.get(s.a) ?? null, to.get(s.b) ?? null);
+      s.c1 = c.p1;
+      s.c2 = c.p2;
+      this.segAdded(s);
+    }
+    this.adj = null;
+    this.version++;
+  }
+
+  /**
    * Add a stacked road's link from node a (on one deck) to node b (on the next): a ramp along c, whose ends are
    * offset from the nodes onto the decks' inner lanes (port). It crosses nothing: it runs inside its decks.
    */
@@ -849,6 +869,19 @@ export class RoadNetwork {
   pointAt(s: RSeg, t: number): V2 {
     return bez(this.cubic(s), t);
   }
+}
+
+/**
+ * A road's curve with its ends taken to new places (null: that end stays): straight stays straight; a curve's
+ * control points go with their ends, so it meets each end at the same heading as before.
+ */
+export function followEnds(c: Cubic, a: V2 | null, b: V2 | null): Cubic {
+  const p0 = a ?? c.p0, p3 = b ?? c.p3;
+  if (isStraight(c)) return straight(p0, p3);
+  return {
+    p0: { x: p0.x, y: p0.y }, p1: { x: c.p1.x + p0.x - c.p0.x, y: c.p1.y + p0.y - c.p0.y },
+    p2: { x: c.p2.x + p3.x - c.p3.x, y: c.p2.y + p3.y - c.p3.y }, p3: { x: p3.x, y: p3.y },
+  };
 }
 
 const NO_IDS: readonly number[] = [];

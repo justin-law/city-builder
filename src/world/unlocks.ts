@@ -78,6 +78,7 @@ export function toolKey(tool: string, o: { road?: string; ix?: string; zone?: st
     case 'fill': case 'dig': return 'terrain';
     case 'addLane': return 'lanes';
     case 'oneWay': return 'oneway';
+    case 'move': return null;
     default: return `place:${tool}`; // a building kind, or subdivide
   }
 }

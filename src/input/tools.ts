@@ -17,6 +17,7 @@ import type { RNode, RSeg } from '../net/network';
 import { canStack, hasAccess, MAX_DECKS, ROAD_TYPES, roadWidth, highwaySpacing, stackError, type RoadTypeId } from '../net/roadTypes';
 import { stackBlocked } from '../world/stackLinks';
 import { BUILD_FAR_TEXT, BUILD_ZOOM_MAX, canBuildAt } from './buildZoom';
+import { applyMove, grabAt, moveText, planMove, type MoveGrab, type MovePlan, movedBuilding } from '../world/moveRoad';
 import { type Building, type BuildingKind, centreOf, handPlacedInWay, isTerminal, isUtility, KINDS, lotCorners } from '../world/buildings';
 import { buildingChunk } from '../render/buildingMesh';
 import { siteGhost } from '../render/construction';
@@ -76,7 +77,7 @@ export function noMoney(text: string): string {
     .replace(/\s+·\s*$/, '').trim();
 }
 
-export type ToolId = 'inspect' | 'fill' | 'dig' | 'raise' | 'lower' | 'flatten' | 'smooth' | 'plant' | 'district' | 'road' | 'interchange' | 'connect' | 'busRoute' | 'tramRoute' | 'metroLine' | 'railLine' | 'stopAdd' | 'stopRemove' | 'addLane' | 'removeLane' | 'oneWay' | 'bulldoze' | 'subdivide' | 'zone' | 'claim' | JunctionTool | BuildingKind;
+export type ToolId = 'inspect' | 'fill' | 'dig' | 'raise' | 'lower' | 'flatten' | 'smooth' | 'plant' | 'district' | 'road' | 'interchange' | 'connect' | 'busRoute' | 'tramRoute' | 'metroLine' | 'railLine' | 'stopAdd' | 'stopRemove' | 'addLane' | 'removeLane' | 'oneWay' | 'move' | 'bulldoze' | 'subdivide' | 'zone' | 'claim' | JunctionTool | BuildingKind;
 /** Add stop and Remove stop: a tap at a time on one line's stops, so they work at any zoom (see buildZoom.ts). */
 const isStopTool = (t: ToolId): boolean => t === 'stopAdd' || t === 'stopRemove';
 export const JUNCTION_TOOLS: Record<JunctionTool, { label: string; title: string }> = {
@@ -256,6 +257,9 @@ export class Tools {
     return this.tool === 'road' && !this.curve && this.pts.length > 0;
   }
   private mouse: V2 | null = null;
+  /** The Move tool: what was grabbed, where, and where it has been dragged to (see world/moveRoad.ts). */
+  private moveHold: { grab: MoveGrab; from: V2; to: V2 } | null = null;
+  private movePlanned: { key: string; plan: MovePlan | string } | null = null;
   private drag: { x: number; y: number; moved: boolean; button: number; touch?: boolean; /** turning and tilting the camera (freeCamera) */ orbit?: boolean } | null = null;
   private readonly preview = new THREE.Group();
   private readonly ghostMat = new THREE.MeshBasicMaterial({ color: GOOD, transparent: true, opacity: 0.45, depthTest: false });
@@ -1030,6 +1034,7 @@ export class Tools {
   /** Stop what is in hand: the road being drawn, or else the tool (what Esc and right-click do). */
   cancel(): void {
     this.parallelRef = null;
+    if (this.moveHold) { this.moveHold = null; this.refresh(); return; }
     this.dropCarried();
     if (this.pts.length) this.pts = [];
     else if (this.tool !== 'inspect') this.setTool('inspect');
@@ -1325,6 +1330,12 @@ export class Tools {
       const { clientX: x, clientY: y } = e;
       this.hold = { x, y, timer: window.setTimeout(() => this.held(x, y), HOLD_MS) };
     }
+    // The Move tool: a press on a road (or a junction) takes hold of it, to be dragged; anywhere else the map moves.
+    this.moveHold = null;
+    if (this.tool === 'move' && e.button === 0 && e.target === this.view.renderer.domElement && !(e.pointerType === 'touch' && this.touchMode === 'move')) {
+      const p = this.pickWorld(e.clientX, e.clientY), grab = p && this.moveGrabAt(p);
+      if (p && grab) { this.moveHold = { grab, from: p, to: p }; this.endHold(); }
+    }
     // Roads are drawn by pressing where they start, dragging, and letting go where they end.
     this.roadFrom = this.tool === 'road' && !this.curve && e.button === 0 && e.target === this.view.renderer.domElement && !(e.pointerType === 'touch' && this.touchMode === 'move') ? this.pickWorld(e.clientX, e.clientY) : null;
     this.roadDrag = false;
@@ -1360,6 +1371,13 @@ export class Tools {
     if (this.twoFingers(e, 'move')) return;
     if (this.box) { this.box.x1 = e.clientX; this.box.y1 = e.clientY; this.drawBox(); this.refresh(); return; }
     if (this.hold && Math.hypot(e.clientX - this.hold.x, e.clientY - this.hold.y) > 9) this.endHold();
+    if (this.moveHold && this.drag) {
+      const q = this.pickWorld(e.clientX, e.clientY);
+      if (q) { this.moveHold.to = q; this.mouse = q; }
+      if (Math.hypot(e.clientX - this.drag.x, e.clientY - this.drag.y) > 4) this.drag.moved = true;
+      this.refresh();
+      return;
+    }
     if (this.drag?.orbit) { // (a right-drag, or Ctrl and drag: across turns the view, up and down tilts it)
       const dx = e.clientX - this.drag.x, dy = e.clientY - this.drag.y;
       if (this.drag.moved || Math.hypot(dx, dy) > 4) {
@@ -1419,6 +1437,14 @@ export class Tools {
       const clicked = this.tool === 'bulldoze' && isClick(b.x1 - b.x0, b.y1 - b.y0, e.shiftKey || this.areaMode);
       if (clicked) { const p = this.pickWorld(b.x0, b.y0); if (p) this.click(p); }
       else if (Math.abs(b.x1 - b.x0) > 6 || Math.abs(b.y1 - b.y0) > 6) this.applyArea(b);
+      this.refresh();
+      return;
+    }
+    if (this.moveHold) {
+      const m = this.moveHold;
+      this.moveHold = null;
+      this.drag = null;
+      this.finishMove(m.grab, m.from, this.pickWorld(e.clientX, e.clientY) ?? m.to);
       this.refresh();
       return;
     }
@@ -2089,6 +2115,68 @@ export class Tools {
     this.refresh();
   }
 
+  /** What a press with the Move tool at p takes hold of (a junction or end near it, or else the road). */
+  private moveGrabAt(p: V2): MoveGrab | null {
+    return grabAt(this.world, p, Math.min(20, Math.max(6, this.metresPerPx(this.touched ? FINGER_PX : 6))));
+  }
+
+  /** The move a drag from `from` to `to` would make (worked out again only when the drag gets somewhere new). */
+  private movePlan(grab: MoveGrab, from: V2, to: V2): MovePlan | string {
+    const d = { x: Math.round((to.x - from.x) * 2) / 2, y: Math.round((to.y - from.y) * 2) / 2 };
+    const key = `${JSON.stringify(grab)}:${d.x}:${d.y}:${this.world.net.version}`;
+    if (this.movePlanned?.key !== key) this.movePlanned = { key, plan: planMove(this.world, grab, d) };
+    return this.movePlanned.plan;
+  }
+
+  /** Let go of what the Move tool held: moved here (single player), or asked of the server. */
+  private finishMove(grab: MoveGrab, from: V2, to: V2): void {
+    const w = this.world, plan = this.movePlan(grab, from, to);
+    this.movePlanned = null;
+    this.ev.onInfo(null);
+    if (Math.hypot(to.x - from.x, to.y - from.y) < 1) { this.ev.onMessage('Press on a road and drag it to where it should go. Press on a junction or a dead end to move just that point.'); return; }
+    if (typeof plan === 'string') { this.ev.onMessage(plan, true); return; }
+    if (this.drafting?.()) { this.ev.onMessage("Moving roads isn't part of a blueprint: put the blueprint away first.", true); return; }
+    if (this.remote) {
+      // (named by where it was grabbed: a node by itself, a road by the point on it under the press)
+      const at = 'node' in grab ? w.net.nodes.get(grab.node)! : w.net.nearestSeg(from, 30, (s) => s.id === grab.seg)?.pt ?? from;
+      this.remote({ t: 'move', p: { x: at.x, y: at.y }, d: plan.d, ...('node' in grab ? { node: true } : {}) });
+      return;
+    }
+    const price = this.clearCost(plan.victims);
+    const err = price ? w.economy.trySpend(price, 'construction') : null;
+    if (err) { this.ev.onMessage(err, true); return; }
+    const r = applyMove(w, plan);
+    w.commit();
+    this.ev.onMessage(moveText(plan, r) + (price ? ` (${fmt(price)} in buyouts.)` : ''));
+  }
+
+  /** The Move tool's preview: what is held and where it would go, or (nothing held) what a press would take. */
+  private previewMove(p: V2 | null): void {
+    const w = this.world, net = w.net, h = this.moveHold;
+    if (!h) {
+      const grab = p && this.moveGrabAt(p);
+      if (!grab) return;
+      if ('node' in grab) { const n = net.nodes.get(grab.node)!; this.marker(n, 0, HILITE, Math.max(4, this.metresPerPx(10))); for (const s of net.segsAt(n.id)) this.ribbon(net.cubic(s), net.halfWidth(s) * 2 + 2, 0, HILITE, s); }
+      else for (const { seg } of net.stretch(grab.seg)) this.ribbon(net.cubic(seg), net.halfWidth(seg) * 2 + 2, 0, HILITE, seg);
+      return;
+    }
+    const plan = this.movePlan(h.grab, h.from, h.to);
+    if (typeof plan === 'string') {
+      this.marker(h.to, 0, BAD, Math.max(4, this.metresPerPx(10)));
+      if ('seg' in h.grab) for (const { seg } of net.stretch(h.grab.seg)) this.ribbon(net.cubic(seg), net.halfWidth(seg) * 2 + 2, 0, BAD, seg);
+      this.ev.onInfo(`<p class="hint">${plan}</p>`);
+      return;
+    }
+    this.ev.onInfo(null);
+    // (where it was, faint; where it goes, and what bends with it, in blue; what it lands on in red; what goes with it, at its new place)
+    for (const { seg } of plan.pieces) this.ribbon(net.cubic(seg), net.halfWidth(seg) * 2, 0, HILITE, seg);
+    for (const { seg, c } of plan.pieces) this.ribbon(c, net.halfWidth(seg) * 2 + 2, 0.3, GOOD);
+    for (const { seg, c } of plan.bent) this.ribbon(c, net.halfWidth(seg) * 2 + 1, 0.3, GOOD);
+    for (const id of plan.moves.keys()) this.marker(plan.moves.get(id)!, 0.3, GOOD, Math.max(3, this.metresPerPx(7)));
+    for (const b of plan.victims) this.lot(b, BAD);
+    if (plan.frontage.length <= 300) for (const b of plan.frontage) this.lot(movedBuilding(b, plan.d), GOOD);
+  }
+
   /** The road the bulldozer would take at p: what it lights is what a click takes (and further out, the further out the view). */
   private roadToClear(p: V2) {
     return this.world.net.nearestSeg(p, Math.min(20, Math.max(6, this.metresPerPx(6))), (s) => !s.tunnel);
@@ -2336,6 +2424,7 @@ export class Tools {
     }
     if (this.tool === 'road' && this.roadTail && !this.pts.length) this.marker(this.roadTail, Math.max(0, this.level) * LEVEL_H, GOOD, Math.max(3, this.metresPerPx(FINGER_PX * 0.6)));
     const p = this.mouse;
+    if (this.tool === 'move') { this.previewMove(p); return; }
     if (!p) { if (this.lineTool) this.lineStops(this.tool === 'metroLine' || this.tool === 'railLine', false); return; }
     if (this.tool === 'road') {
       const sp = this.snap(p);

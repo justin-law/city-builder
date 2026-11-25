@@ -47,6 +47,8 @@ export type Command =
   | { t: 'subdivide'; p: V2 }
   | { t: 'lanes'; p: V2; d: 1 | -1 }
   | { t: 'oneway'; p: V2 }
+  /** Move the road at p (or, with `node`, the junction or end there) by d, with what joins it and stands along it (world/moveRoad.ts). */
+  | { t: 'move'; p: V2; d: V2; node?: boolean }
   | { t: 'roundabout'; p: V2; lanes?: 1 | 2 }
   | { t: 'interchange'; kind: InterchangeKind; p: V2; flip: boolean; scale: number; lanes?: 1 | 2 }
   /** Ramps worked out between the roads at these points (an experiment: world/autoInterchange.ts). */
@@ -600,6 +602,7 @@ export function applyCommand(w: World, cmd: Command): Result {
       }
       return no('That did not work.');
     }
+    case 'move': return no('Moving roads is for single player and the shared world.');
     case 'skip': {
       w.goals.skip(plots.me);
       return yes('Request set aside. The residents will think of something else within the hour.');

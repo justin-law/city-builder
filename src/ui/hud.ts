@@ -649,7 +649,7 @@ export class Hud {
   private static catOf(tool: ToolId): string | null {
     switch (tool) {
       case 'inspect': return null;
-      case 'road': case 'addLane': case 'removeLane': case 'oneWay': case 'interchange': case 'connect': return 'roads';
+      case 'road': case 'addLane': case 'removeLane': case 'oneWay': case 'move': case 'interchange': case 'connect': return 'roads';
       case 'zone': case 'district': return 'zones';
       case 'roundabout': case 'bigRoundabout': return 'junctions';
       case 'busRoute': case 'tramRoute': case 'metroLine': case 'railLine': case 'stopAdd': case 'stopRemove': return 'transit';

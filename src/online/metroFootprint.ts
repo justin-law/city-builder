@@ -25,6 +25,7 @@ export function commandFootprint(cmd: Command, w?: World | null): V2[] {
     }
     case 'blueprint': return Array.isArray(cmd.items) ? cmd.items.flatMap((it) => commandFootprint(it, w)) : [];
     case 'bulldoze': case 'bus': return [];
+    case 'move': return cmd.p && cmd.d ? [cmd.p, { x: cmd.p.x + cmd.d.x, y: cmd.p.y + cmd.d.y }] : [];
     case 'restyle': { const s = w?.net.segs.get(cmd.seg); return s && w ? w.bridgeCrossing(s.id).flatMap((p) => alongCurve(w.net.cubic(p), 20)) : []; }
     default: return 'p' in cmd && cmd.p ? [cmd.p] : [];
   }

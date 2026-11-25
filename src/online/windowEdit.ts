@@ -17,6 +17,7 @@ export function mapPoints(cmd: Command, f: (p: V2) => V2): Command {
     case 'route': return { ...cmd, stops: cmd.stops.map(f) };
     case 'sculpt': case 'plants': return { ...cmd, pts: cmd.pts.map(f) };
     case 'blueprint': return { ...cmd, items: cmd.items.map((c) => mapPoints(c, f)) };
+    case 'move': { const p = f(cmd.p), q = f({ x: cmd.p.x + cmd.d.x, y: cmd.p.y + cmd.d.y }); return { ...cmd, p, d: { x: q.x - p.x, y: q.y - p.y } }; }
     case 'bulldoze': return { ...cmd, p: f(cmd.p), ...(Array.isArray(cmd.area) ? { area: cmd.area.map(f) } : {}), ...(cmd.whole && typeof cmd.whole === 'object' && cmd.whole.a && cmd.whole.b ? { whole: { ...cmd.whole, a: f(cmd.whole.a), b: f(cmd.whole.b) } } : {}) };
     default: return 'p' in cmd && cmd.p ? { ...cmd, p: f(cmd.p) } : cmd;
   }
@@ -31,6 +32,7 @@ export function pointsOf(cmd: Command): V2[] {
     case 'sculpt': case 'plants': return cmd.pts;
     case 'blueprint': return cmd.items.flatMap(pointsOf);
     case 'bulldoze': return [cmd.p, ...(Array.isArray(cmd.area) ? cmd.area : [])];
+    case 'move': return cmd.d && Number.isFinite(cmd.d.x) && Number.isFinite(cmd.d.y) ? [cmd.p, { x: cmd.p.x + cmd.d.x, y: cmd.p.y + cmd.d.y }] : [cmd.p, { x: NaN, y: NaN }];
     default: return 'p' in cmd && cmd.p ? [cmd.p] : [];
   }
 }

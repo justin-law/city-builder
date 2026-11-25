@@ -15,7 +15,7 @@ const HOMES = new Set<string>(['subdivide', 'house', 'rowhouse', 'walkup', 'apar
 export function viewForTool(tool: ToolId, editingRoute = false): MapView | null {
   switch (tool) {
     case 'inspect': return editingRoute ? 'transit' : null;
-    case 'road': case 'addLane': case 'removeLane': case 'oneWay': case 'interchange': case 'connect':
+    case 'road': case 'addLane': case 'removeLane': case 'oneWay': case 'move': case 'interchange': case 'connect':
     case 'roundabout': case 'bigRoundabout': return 'traffic';
     case 'zone': case 'district': return 'zones';
     case 'busRoute': case 'tramRoute': case 'metroLine': case 'railLine': case 'stopAdd': case 'stopRemove': return 'transit';

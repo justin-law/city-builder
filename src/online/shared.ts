@@ -26,6 +26,7 @@ import { LEVEL_NAMES, MAX_LEVEL } from '../config';
 import { alongCurve } from '../world/metroLock';
 import { WorkNear, workIn } from '../world/ownWork';
 import { commandFootprint } from './metroFootprint';
+import { applyMove, grabAt, moveText, planMove, type MoveGrab } from '../world/moveRoad';
 
 /**
  * The shared world: one map, built by everyone, with nobody holding land.
@@ -318,6 +319,7 @@ export function energyCost(cmd: Command): number | null {
     case 'stop': return cmd.add ? 1 : 0;
     case 'bus': return cmd.act === 'add' ? 1 : 0;
     case 'lanes': case 'oneway': return 1;
+    case 'move': return 2;
     case 'junction': return cmd.style === 'bridge' ? 0 : 2;
     case 'connect': return SHARED_CONNECT_COST;
     case 'roundabout': return cmd.lanes === 2 ? SHARED_ROUNDABOUT_COST.large : SHARED_ROUNDABOUT_COST.small;
@@ -669,6 +671,50 @@ function metroKeeps(w: World, pts: V2[], who: string, theirs: boolean): string |
   return theirs ? null : w.metroLock?.refusal(pts, who, () => new WorkNear(workIn(w, null, pts))) ?? null;
 }
 
+/**
+ * The Move tool in the shared world (world/moveRoad.ts): only roads `who` may change, the one moved and every one bent to
+ * follow it, with nobody else's buildings along them, and landing on nothing of anyone else's. One undo puts it all back.
+ */
+function moveShared(w: World, cmd: Extract<Command, { t: 'move' }>, who: string): Result {
+  const net = w.net;
+  if (!finite(cmd.d)) return no('Nowhere to move it to.');
+  let grab: MoveGrab | null;
+  if (cmd.node) { const n = net.nearestNode(cmd.p, 3); grab = n ? { node: n.id } : null; } else {
+    const g = grabAt(w, cmd.p, 4);
+    grab = g && 'seg' in g ? g : (() => { const h = net.nearestSeg(cmd.p, 4, (s) => !s.tunnel); return h ? { seg: h.seg.id } : null; })();
+  }
+  if (!grab) return no('That road has changed since: grab it again.');
+  const plan = planMove(w, grab, cmd.d);
+  if (typeof plan === 'string') return no(plan);
+  const roads = [...plan.pieces.map((p) => p.seg), ...plan.bent.map((b) => b.seg)], others = othersAlong(w, who, roads.map((s) => s.id));
+  for (const s of roads) {
+    if (!mayClearRoad(w, s.owner, who)) return no(s.owner ? "Someone else built that road, or one joined to it there. You move only your own roads (and, signed in, a guest's)." : MAP_ROAD_GUEST.replace('bulldoze or change', 'move'));
+    if (others.has(s.id)) return no('Someone else has built along that road, or one joined to it there, so it stays where it is.');
+    const locked = metroKeeps(w, alongCurve(net.cubic(s), 20), who, ownWork(w, s.owner, who));
+    if (locked) return no(locked);
+  }
+  if (plan.victims.some((b) => !mayClearBuilding(w, b, who))) return no('It would land on a building someone else made. Move it somewhere clear.');
+  const kept = keptInWay(w, plan.victims, who);
+  if (kept) return no(kept);
+  for (const p of plan.pieces) { const hill = w.hillError(p.c, 0); if (hill) return no(hill); }
+  // (watched round where it was, where it goes and what bends with it: one undo takes it all back)
+  const pts = [...plan.pieces.flatMap((p) => [p.c.p0, p.c.p1, p.c.p2, p.c.p3, ...Object.values(net.cubic(p.seg))]), ...plan.bent.flatMap((b) => Object.values(net.cubic(b.seg)))];
+  for (const id of plan.moves.keys()) { const n = net.nodes.get(id)!; pts.push(n, plan.moves.get(id)!); }
+  const M = 150, watch = new NetWatch(net, [Math.min(...pts.map((p) => p.x)) - M, Math.min(...pts.map((p) => p.y)) - M, Math.max(...pts.map((p) => p.x)) + M, Math.max(...pts.map((p) => p.y)) + M]);
+  const r = applyMove(w, plan), edit = watch.done(), movedIds = new Set(r.moved.map(([nb]) => nb.id));
+  const undo = (): string | null => {
+    if (r.moved.some(([nb]) => w.buildings.get(nb.id) !== nb)) return 'What went with it has changed since, so it stays where it is.';
+    const ids = new Set(edit.added.map((s) => s.id));
+    for (const b of w.buildings.values()) if (b.access && ids.has(b.access.seg) && !movedIds.has(b.id)) return 'Buildings have gone up along it since. Move it back by hand instead.';
+    const err = undoNet(net, edit);
+    if (err) return err;
+    for (const [, b] of r.moved) w.buildings.set(b.id, b);
+    for (const b of r.cleared) if (!w.buildings.has(b.id) && !blocked(net, b, w.buildings.values())) w.buildings.set(b.id, b);
+    return null;
+  };
+  return { ...yes(moveText(plan, r), undo), ...(r.moved.length ? { resend: r.moved.map(([nb]) => nb.id) } : {}) };
+}
+
 function applyHere(w: World, cmd: Command, who: string, now: number): Result {
   const net = w.net;
   if ('p' in cmd && !finite(cmd.p)) return no('Nowhere to do that.');
@@ -978,6 +1024,7 @@ function applyHere(w: World, cmd: Command, who: string, now: number): Result {
       ch.apply();
       return yes(`${ch.lanes} lane${ch.lanes > 1 ? 's' : ''} ${ROAD_TYPES[hit.seg.type].oneWay ? 'one way' : 'each way'} now.`, () => ch.undo());
     }
+    case 'move': return moveShared(w, cmd, who);
     case 'junction': return applyJunction(w, cmd, who, now);
     case 'connect': return applyConnect(w, cmd, who, now);
     case 'restyle': {
