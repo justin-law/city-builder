@@ -17,7 +17,7 @@ import type { SaveData } from './save';
  * its middle. Same save, same answer.
  *
  * Buildings are shifted whole, not stretched: they keep their shape and their size, and stay against their roads to well
- * under a metre. It is run once on a server's first start with it (server/planeMigration.ts).
+ * under a metre. The live world was moved once (2026-11); now a new New York is built on the plane with it (region.ts, buildPlaneNYC).
  */
 
 /** New York's cell. */

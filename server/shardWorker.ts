@@ -177,7 +177,7 @@ function onMessage(m: ToWorker): void {
   }
 }
 
-// What came out of a neighbour into this cell when it moved to the plane (planeMigration.ts): in once, then gone.
+// What came out of a neighbour into this cell when New York moved to the plane: in once, then gone.
 if (fs.existsSync(waiting)) {
   const n = host.adopt(JSON.parse(fs.readFileSync(waiting, 'utf8')) as CellPieces);
   console.log(`Took in ${n} roads and buildings from a neighbour.`);

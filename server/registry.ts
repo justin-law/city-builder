@@ -13,8 +13,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { EARTH_RADIUS, fromLocal, greatCircle, toLocal } from '../src/world/geo';
 import { CELL, nearestCell } from '../src/world/grid';
-import { isMapId, isMapRecord, MAPS, setMap, type MapRecord } from '../src/world/maps';
-import { moveToTrueScale } from '../src/world/nycScale';
+import { isMapId, isMapRecord, MAPS, type MapRecord } from '../src/world/maps';
 import { migrate, type SaveData } from '../src/world/save';
 import { Backups, compressBackups } from './backups';
 import { diskLimit, freeBytes, makeRoom } from './diskBudget';
@@ -150,8 +149,7 @@ export class Registry {
       const other = this.entries.find((o) => o.map.cell?.row === c.row && o.map.cell?.col === c.col);
       return other ? `${other.name} is in that cell already.` : null;
     }
-    // (A New York saved at 40 km of map and 0.8 stays that way until it is moved: see docs/NYC_SCALE_MIGRATION.md)
-    const sized = (e.map.scale === CELL_SCALE && e.map.half === CELL_HALF) || (e.map.id === 'nyc' && e.map.scale === MAPS.nyc.scale && e.map.half === MAPS.nyc.half);
+    const sized = e.map.scale === CELL_SCALE && e.map.half === CELL_HALF;
     if (!sized) return `${e.name} must fill a cell of the grid, ${CELL / 1000} km across on the ground, as every city does: half width ${CELL_HALF}, scale ${CELL_SCALE}.`;
     const c = nearestCell(e.map.origin);
     if (greatCircle(e.map.origin, c) > 1) return `${e.name} is not on the grid: the nearest cell's middle is lat ${c.lat}, lon ${c.lon} (row ${c.row}, column ${c.col}).`;
@@ -205,8 +203,7 @@ export class Registry {
 
 /**
  * The first start with a registry: the first city. A world already in DATA_DIR/region.json (the one world from before there
- * were shards) carries on, on its own map, from a copy in its shard's folder. A New York still at 0.8 is moved to the Earth's
- * scale on the way, with its action log, reports and photos (world/nycScale.ts).
+ * were shards) carries on, on its own map, from a copy in its shard's folder, with its action log, reports and photos.
  *
  * The disk is small. The old backups are compressed and thinned first; it checks there is room, and stops with the old files as
  * they were if not. region.json stays as the one rollback copy; pictures are linked, not copied; the registry is written last, so
@@ -233,28 +230,15 @@ export function seedRegistry(reg: Registry, dataDir: string, wanted = process.en
   if (!room.fits || free < need) throw new Error(`Not enough disk to move the world: ${Math.round(need / 1e6)} MB needed, ${Math.round(room.used / 1e6)} MB used of a ${Math.round(room.limit / 1e6)} MB limit, ${Math.round(free / 1e6)} MB free. Nothing has been changed: the old files are as they were.`);
   const file = JSON.parse(fs.readFileSync(old, 'utf8')) as { save: SaveData };
   migrate(file.save);
-  let map = file.save.mapRecord ?? MAPS[file.save.map ?? 'region'];
+  const map = file.save.mapRecord ?? MAPS[file.save.map ?? 'region'];
   if (!map) throw new Error(`${old} is on a map this build does not know (${file.save.map}).`);
   const e: ShardEntry = { id: map.id, name: map.name, map, save: savePath(map.id) }, dir = path.dirname(path.join(dataDir, e.save));
   fs.mkdirSync(dir, { recursive: true });
   const save = path.join(dataDir, e.save);
-  if (map.id === 'nyc' && map.scale !== 1) {
-    console.log(`Moving New York to the Earth's scale, from ${old}...`);
-    const t0 = Date.now();
-    setMap(MAPS.nyc); // (the old map's water: lots across water from each other don't belong together)
-    const report = moveToTrueScale(file.save);
-    for (const w of report.warnings) console.warn(w);
-    e.map = map = file.save.mapRecord;
-    const r = moveRecordsTo(dataDir, dir, report.place);
-    fs.writeFileSync(save + '.tmp', JSON.stringify(file));
-    fs.renameSync(save + '.tmp', save);
-    console.log(`Moved New York in ${Math.round((Date.now() - t0) / 1000)} s: ${file.save.buildings.length} buildings, ${file.save.net.segs.length} road pieces, ${report.pieces.length} neighbourhoods, and ${r.actions} logged edits, ${r.reports} reports and ${r.photos} photos. The old files are left in ${dataDir}.`);
-  } else {
-    fs.copyFileSync(old, save);
-    moveRecordsTo(dataDir, dir, (p) => p);
-    console.log(`Moved the world in ${old} to ${dir} (the old file is left in place, no longer used).`);
-  }
+  fs.copyFileSync(old, save);
+  moveRecordsTo(dataDir, dir, (p) => p);
+  console.log(`Moved the world in ${old} to ${dir} (the old file is left in place, no longer used).`);
   reg.add(e);
   // (only now: the shard's log has it all, and two full copies would be wasted on a small disk. A going back loses the log since.)
-  if (e.id === 'nyc' && fs.existsSync(path.join(dir, 'actions.log'))) fs.rmSync(logFile, { force: true });
+  if (fs.existsSync(path.join(dir, 'actions.log'))) fs.rmSync(logFile, { force: true });
 }

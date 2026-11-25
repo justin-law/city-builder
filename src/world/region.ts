@@ -1,19 +1,18 @@
-import { straight, type V2 } from '../net/geometry';
+import { straight } from '../net/geometry';
 import type { RoadTypeId } from '../net/roadTypes';
 import { indexNet, sampleShape, segShape } from '../net/shape';
-import { APARTMENT_FORMS, blocked, centreOf, forceNextStyle, isHome, isSchool, isUtility, planBuilding, TOWER_FORMS, type Building, type BuildingKind } from './buildings';
+import { APARTMENT_FORMS, blocked, centreOf, forceNextStyle, isHome, planBuilding, TOWER_FORMS, type BuildingKind } from './buildings';
 import type { World } from './world';
 import { SEATS, UTILITIES } from './living';
 import { deepLot, frontageOf, GAP_EDGE, widestFit } from './infill';
-import { DOWNTOWN, PLOT, Plots, splitAtPlotBorders } from './plots';
+import { DOWNTOWN, Plots, splitAtPlotBorders } from './plots';
 import { setZone, zoneable } from './zoning';
 import { currentMap, MAPS, mapId, setMap } from './maps';
 import { moveToTrueScale } from './nycScale';
 import { moveToPlane } from './nycPlane';
 import { fromSave, toSave, type SaveData } from './save';
 import { setHills } from './hills';
-import { fromLonLat, LAND, NYC_MANHATTAN_CROSSINGS, NYC_MANHATTAN_PIECES, nycSharedRoads } from './nyc';
-import { foliageStamps, setFoliage } from './foliage';
+import { fromLonLat, nycSharedRoads } from './nyc';
 import { buildManhattan, MANHATTAN_FULL } from './manhattan';
 
 export { DOWNTOWN };
@@ -373,77 +372,7 @@ function fullNycServices(w: World): number {
   return built;
 }
 
-/** World.manhattanDesign: 0, the first New York (never rebuilt); 1, Manhattan street by street as every New York's (2026-10-16 to 10-18); 2, the first one back; 3, built with the full Manhattan on purpose (MANHATTAN_FULL, manhattan.ts). */
+/** World.manhattanDesign: 0, the first New York; 1, Manhattan street by street as every New York's (2026-10-16 to 10-18, long since put back); 2, the first one back; 3, built with the full Manhattan on purpose (MANHATTAN_FULL, manhattan.ts). */
 export const MANHATTAN_STREET_BY_STREET = 1, MANHATTAN_FIRST_AGAIN = 2;
 export { MANHATTAN_FULL };
 
-/**
- * Put the first New York's Manhattan back in a world saved with the street-by-street one (manhattanDesign 1),
- * which made the shared world too heavy to play: everything nobody holds on the island goes (its streets,
- * highways and buildings, the parks' trees), with its bridges and tunnels, the subway and railway lines nobody
- * owns, and the utilities and schools nobody holds out in the Meadowlands; then downtown is
- * built again in Midtown, the shared roads laid across the island again, and the utilities and schools that
- * serve downtown put back in the Meadowlands. Land a player holds is left exactly as it is, and so is every
- * road off the island that was not Manhattan's (the shared roads, and those players laid between their
- * plots). Returns false, changing nothing, on any other world (a first New York, design 0, included), or when
- * a building somebody placed by hand stands among what would go.
- */
-export function restoreFirstManhattan(w: World): boolean {
-  if (mapId() !== 'nyc' || w.manhattanDesign !== MANHATTAN_STREET_BY_STREET) return false;
-  locate();
-  const net = w.net, held = (p: V2) => !!w.plots?.ownerAt(p);
-  const toXY = (lines: [number, number][][]) => lines.map((line) => line.map(([lon, lat]) => fromLonLat(lon, lat)));
-  const island = LAND.manhattan.map(([lon, lat]) => fromLonLat(lon, lat));
-  const crossings = toXY(NYC_MANHATTAN_CROSSINGS), pieces = toXY(NYC_MANHATTAN_PIECES), lines = nycSharedRoads();
-  const onIsland = (p: V2) => insidePolygon(p, island);
-  const near = (lines: V2[][], p: V2, tol: number) => lines.some((line) => line.some((a, i) => i + 1 < line.length && distToLine(p, a, line[i + 1]) < tol));
-  // (the utilities and schools New York had nobody held stood along the crosstown avenue west, in the Meadowlands and on towards Newark)
-  const meadowlands = toXY([[[-74.07, 40.75], [-74.17, 40.735], [-74.255, 40.73]]]);
-  const goes = (b: Building) => { const c = centreOf(b); return !held(c) && !held({ x: b.ox, y: b.oy }) && (onIsland(c) || ((isUtility(b.kind) || isSchool(b.kind)) && near(meadowlands, c, 200))); };
-  // (a building placed there by hand stands until somebody bulldozes it: Manhattan is left as it is)
-  if ([...w.buildings.values()].some((b) => b.handPlaced && goes(b))) return false;
-  for (const b of [...w.buildings.values()]) if (goes(b)) w.buildings.delete(b.id);
-  for (const s of [...net.segs.values()]) {
-    const a = net.nodes.get(s.a)!, b = net.nodes.get(s.b)!, m = net.pointAt(s, 0.5);
-    if (held(m)) continue;
-    const manhattans = onIsland(a) || onIsland(b) || onIsland(m) || near(pieces, m, 12) || [a, b, m].every((p) => near(crossings, p, 12));
-    if (manhattans) net.removeSeg(s.id);
-    // (a shared road a crossing joined took the crossing's lanes where they met: three again)
-    else if (s.type === 'avenue' && s.lanes !== 3 && (near(crossings, a, 12) || near(crossings, b, 12)) && [a, b, m].every((p) => near(lines, p, 3))) net.setLanes(s.id, 3);
-  }
-  setFoliage(foliageStamps().filter((f) => !onIsland(f) || held(f)));
-  w.routes = w.routes.filter((r) => r.owner);
-  // Downtown again in Midtown (unless somebody has come to hold land there), and the shared roads across the island to its gates.
-  const inGrid = (x: number, y: number) => x > XS[0] - 1 && x < XS[6] + 1 && y > YS[0] - 1 && y < YS[6] + 1;
-  const taken = !!w.plots && [...w.plots.owner.keys()].some((k) => { const c = w.plots!.corner(k); return inGrid(c.x + PLOT / 2, c.y + PLOT / 2); });
-  if (!taken) buildDowntown(w);
-  for (const raw of pieces) {
-    const line = raw.map((p) => GATES.find((g) => Math.hypot(g.x - p.x, g.y - p.y) < 30) ?? p);
-    for (let i = 0; i < line.length - 1; i++) {
-      if (held(line[i]) || held(line[i + 1])) continue;
-      for (const id of w.addRoad(straight(line[i], line[i + 1]), 'avenue', 0)) if (net.segs.has(id)) net.setLanes(id, 3);
-    }
-  }
-  // A player's bus or tram route with a stop on a street that has gone goes too (their subway and railway lines stay).
-  w.routes = w.routes.filter((r) => r.metro || r.stops.every((p) => net.nearestSeg(p, 20)));
-  nycServices(w);
-  w.manhattanDesign = MANHATTAN_FIRST_AGAIN;
-  splitAtPlotBorders(net);
-  w.living.survey(new Map());
-  w.commit();
-  return true;
-}
-
-function insidePolygon(p: V2, ring: V2[]): boolean {
-  let inside = false;
-  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-    const a = ring[i], b = ring[j];
-    if ((a.y > p.y) !== (b.y > p.y) && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) inside = !inside;
-  }
-  return inside;
-}
-
-function distToLine(p: V2, a: V2, b: V2): number {
-  const dx = b.x - a.x, dy = b.y - a.y, L = dx * dx + dy * dy || 1, t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / L));
-  return Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy);
-}

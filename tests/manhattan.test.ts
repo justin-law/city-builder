@@ -5,7 +5,7 @@ import { at, CROSSINGS, frameOf, MANHATTAN_FULL, onManhattan, PARKS } from '../s
 import { setMap } from '../src/world/maps';
 import { fromLonLat } from '../src/world/nyc';
 import { nycLines } from '../src/world/nycTransit';
-import { buildNYC, restoreFirstManhattan } from '../src/world/region';
+import { buildNYC } from '../src/world/region';
 import { fromSave, toSave } from '../src/world/save';
 import { STATION_CLEAR } from '../src/world/trams';
 import { waterDepth } from '../src/world/water';
@@ -133,7 +133,6 @@ describe('Manhattan on the New York map', () => {
     expect(back.manhattanDesign).toBe(MANHATTAN_FULL);
     expect(back.routes.length).toBe(w.routes.length);
     expect(back.routes.find((r) => r.name.startsWith('LIRR Main'))!.under!.length).toBeGreaterThan(0);
-    expect(restoreFirstManhattan(back)).toBe(false); // (built with the full Manhattan on purpose: it keeps it)
     expect(back.buildings.size).toBe(w.buildings.size);
   });
 });

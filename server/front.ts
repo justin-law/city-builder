@@ -47,8 +47,6 @@ import { Moderation } from './moderation';
 import { seasonNow, serveGround } from './ground';
 import { overviewIndex, serveOverview, serveReal } from './overview';
 import { paintedUpToDate, Painter } from './painter';
-import { bridgeLiveStrips } from './liveBridges';
-import { moveWorldsToPlane } from './planeMigration';
 import { Registry, seedRegistry, type ShardEntry } from './registry';
 import { Shard } from './shardPool';
 import { Spawns } from './spawn';
@@ -137,9 +135,6 @@ export async function startFront(o: FrontOptions): Promise<Front> {
   fs.mkdirSync(DATA, { recursive: true });
   const registry = new Registry(DATA);
   seedRegistry(registry, DATA);
-  const newYork = registry.get('nyc');
-  if (newYork) bridgeLiveStrips(DATA, newYork.save);
-  moveWorldsToPlane(registry, DATA);
   const accounts = new Accounts(path.join(DATA, 'accounts.json'));
   const energy = o.energy ?? new Energy();
   /** The bans (the actions and reports are each city's own: see worldHost.ts). */

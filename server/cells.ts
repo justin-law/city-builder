@@ -5,7 +5,7 @@
  *
  * A survey's water is kept in DATA_DIR/cells/<id>/terrain.json, and moves to the shard's folder when the cell is built. It costs
  * a server disk for land nobody may ever build on, so what is surveyed and not built is capped (50 MB), oldest looked at first to go:
- * it can always be surveyed again. What came out of a neighbour into a cell (planeMigration.ts) is never given up.
+ * it can always be surveyed again. What came out of a neighbour into a cell (when New York moved to the plane) is never given up.
  *
  * Nobody has to wait for any of this. Cells the camera is heading for are surveyed ahead of it, and an edit on land whose survey
  * hasn't come in builds the cell at once, on coarse water (terrain/generate.ts coarseTerrain). When the real water arrives, what was

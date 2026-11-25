@@ -16,7 +16,7 @@ import { addStamp, setTerrain, TERRAIN, waterDepth, waterSpans, type Stamp } fro
  * water is where it truly is, and a lot or a road the shore has reached gets ground under it.
  * `even` stretches instead, every road to its true place and each lot along with its road, for a new world so dense it would be one
  * piece (the full Manhattan, with nobody's work in it to keep tight): its bridges and shores stay right, and its buildings sit further apart.
- * It is run by hand (scripts/migrate-nyc-scale.mts), never on loading a world.
+ * The live world was moved by hand long ago; now only a new New York uses it (region.ts, buildTrueNYC), never loading a world.
  */
 
 export interface ScaleOptions {

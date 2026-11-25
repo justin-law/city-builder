@@ -40,11 +40,9 @@ import { flowNet, perRealHour, Treasury, type Flow } from '../src/world/treasury
 import { fmt } from '../src/world/economy';
 import { addMissingServices, buildStart, DOWNTOWN_DESIGN, rebuildDowntown } from '../src/world/region';
 import { fromSave, SAVE_VERSION, toSave, type SaveData } from '../src/world/save';
-import { transplantToNYC } from '../src/world/transplant';
 import { TIER_INFLUENCE, TIERS } from '../src/world/goals';
 import { Backups } from './backups';
 import { CATCH_UP, missedPulses } from './catchUp';
-import { repairBrooklyn } from './brooklynRepair';
 import { repairCornerStumps } from '../src/world/cornerRepair';
 import { isWater, setTerrain, setWaterSource, terrainStamps, type WaterSource } from '../src/world/water';
 import { reconcileWater, type OwnerNote, type Reconciled } from '../src/world/reconcile';
@@ -55,7 +53,7 @@ import { currentMap, mapId, setMap, type MapRecord } from '../src/world/maps';
 import { forceRegion } from '../src/world/regions';
 import { countPeople } from '../src/world/settlements';
 import { packMemory, placeRoads, surveyPlaces, unpackMemory, type PlaceMemory, type PlaceReport, type SavedPlaceMemory } from '../src/world/places';
-import { DOWNTOWN, restoreFirstManhattan } from '../src/world/region';
+import { DOWNTOWN } from '../src/world/region';
 import { boxDist, boxOf, CHUNK, chunkOf, chunksIn, chunksNear, indexSnapshot, INTEREST, inRect, interest, junctionCheck, junctionDelta, netCheck, netDelta, segOrderCheck, VehicleGrid, type ChunkRect, type Junctions, type NetDelta, type NetIndex } from '../src/online/interest';
 import type { NetSnapshot } from '../src/net/network';
 import { centreOf, type Building, type BuildingKind } from '../src/world/buildings';
@@ -242,11 +240,6 @@ export function createWorldHost(o: HostOptions) {
     if (rebuildDowntown(world)) console.log(`Rebuilt downtown to design ${DOWNTOWN_DESIGN}: ${before} buildings before, ${world.buildings.size} now`);
     else console.log('Downtown left as it is: a player holds land inside it, or placed a building there by hand.');
   }
-  // A New York saved with Manhattan street by street gets the first, lighter Manhattan back, once (land players hold is left as it is).
-  {
-    const before = world.buildings.size, t = performance.now();
-    if (restoreFirstManhattan(world)) console.log(`Put the first Manhattan back: ${before} buildings before, ${world.buildings.size} now, ${world.routes.length} lines (${Math.round(performance.now() - t)} ms)`);
-  }
   // A region saved before sewage works and elementary schools existed gets what a new one starts with, once.
   {
     const n = addMissingServices(world);
@@ -261,12 +254,6 @@ export function createWorldHost(o: HostOptions) {
   if (saved) {
     const t = performance.now(), fixed = repairCornerStumps(world);
     if (fixed.length) console.log(`Rebuilt ${fixed.length} corner buildings left as stumps (${Math.round(performance.now() - t)} ms): ${fixed.slice(0, 20).join(', ')}${fixed.length > 20 ? ', ...' : ''}`);
-  }
-  // A highway in Brooklyn built twice, half of it nobody's: see brooklynRepair.ts.
-  if (saved && mapId() === 'nyc') {
-    const r = repairBrooklyn(world);
-    if (r.owned.length || r.removed.length) console.log(`Repaired the Brooklyn highway built twice: roads ${r.owned.join(', ') || 'none'} now ${r.owner}'s, roads ${r.removed.join(', ') || 'none'} removed`);
-    if (r.why) console.warn(`Brooklyn highway repair: ${r.why}`);
   }
   const plots = world.plots!;
   plots.sharedWorld = SHARED;
@@ -297,14 +284,11 @@ export function createWorldHost(o: HostOptions) {
   /** What the last survey of this world's towns left (world/places.ts): kept with the world, as a world goes to sleep and wakes. */
   let placesMemory: PlaceMemory | null = saved?.places ? unpackMemory(saved.places) : null, placesDay = -1, placesKey = '';
 
-  /** The world on disk is no longer this one (see the admin action move-to-nyc): stop the clock and never save over it. */
-  let frozen = false;
   /** (A disk gone full is no reason to stop the city: what was last saved stays whole, and City Hall shows the disk.) */
   function save(): void {
     try { saveNow(); } catch (e) { console.error('Could not save the world.', e); }
   }
   function saveNow(): void {
-    if (frozen) return;
     fs.mkdirSync(DATA, { recursive: true });
     const tmp = FILE + '.tmp';
     const text = JSON.stringify({ save: toSave(world, 'region', sim.gameTime, sim.lineDays()), players: [...names], seen: [...seen], savedAt: Date.now(), ...(placesMemory ? { places: packMemory(placesMemory) } : {}) });
@@ -319,7 +303,7 @@ export function createWorldHost(o: HostOptions) {
   const OVERVIEW_EVERY_MS = 3 * 60 * 1000;
   let overviewOfWorld = '', overviewAt = -Infinity;
   function refreshOverview(force = false): void {
-    if (!o.map.cell || frozen) return;
+    if (!o.map.cell) return;
     const now = Date.now(), key = `${world.net.version}/${world.buildings.size}`;
     if (key === overviewOfWorld || (!force && now - overviewAt < OVERVIEW_EVERY_MS)) return;
     overviewOfWorld = key;
@@ -745,7 +729,6 @@ export function createWorldHost(o: HostOptions) {
   /** Ticks begun since the world came up (the fuzz test watches it go on). */
   let tickCount = 0;
   function tick(): void {
-    if (frozen) return;
     const t0 = performance.now();
     tickCount++;
     // (a tick that throws is skipped: one bad building or road mustn't take the whole city down, and every player with it)
@@ -1114,26 +1097,6 @@ export function createWorldHost(o: HostOptions) {
           console.log('Restored a backup: restarting.');
           setTimeout(() => process.exit(0), 300); // (no save on the way out: the restored files are the world now; the host starts us again)
           return 'Restored. The server is restarting: reload in a few seconds.';
-        }
-        case 'move-to-nyc': { // the shared world becomes New York, with these players' towns moved onto Staten Island (see world/transplant.ts)
-          if (mapId() === 'nyc') throw new Error('The world is on the New York map already.');
-          const list = Array.isArray(a.players) ? (a.players as unknown[]).map(String) : [];
-          if (!list.length) throw new Error('Name the players to move (their ids).');
-          const holders = new Set(plots.owner.values());
-          for (const id of list) if (!holders.has(id)) throw new Error(`${names.get(id) ?? id} holds no land.`);
-          save();
-          const made = backups.take('before-nyc'); // (the region and the accounts as they are now: restore it to go back)
-          const { save: next, report } = transplantToNYC(JSON.parse(JSON.stringify(toSave(world, 'region', sim.gameTime))) as SaveData, list);
-          frozen = true; // (this world is gone from disk from here on: nothing may save it, or tick it on a map that has changed under it)
-          const tmp = FILE + '.tmp';
-          fs.writeFileSync(tmp, JSON.stringify({ save: next, players: [...names].filter(([id]) => list.includes(id)), seen: [...seen].filter(([id]) => list.includes(id)) }));
-          fs.renameSync(tmp, FILE);
-          const where = report.players.map((p) => `${names.get(p.id) ?? p.id}: ${p.groups.map((g) => `${g.plots} plots at ${g.lat.toFixed(3)} N ${(-g.lon).toFixed(3)} W`).join(', ')}${p.left.buildings ? ` (${p.left.buildings} buildings left behind)` : ''}`).join('; ');
-          console.log(`Moved to New York (backed up first as ${made}): ${where}. Restarting.`);
-          all({ type: 'news', text: 'The region is moving to New York. Back in a moment.' });
-          // (a non-zero exit: the host restarts a server that stops on a failure, and the New York world loads)
-          setTimeout(() => process.exit(1), 500);
-          return `Moved to New York (backed up first as ${made}). ${where}. The server is restarting: reload in a few seconds.`;
         }
       }
       throw new Error('Unknown action.');

@@ -6,10 +6,8 @@ import { Registry, savePath, seamTolerance, seedRegistry, squareGap, squareOverl
 import { EARTH_RADIUS, fromLocal, greatCircle, toLocal } from '../src/world/geo';
 import { cell, CELL, columns, MAX_LAT, nearestCell, ROW_MAX, ROW_MIN } from '../src/world/grid';
 import { cell as planeCell } from '../src/world/plane';
-import { MAPS, setMap, type MapRecord } from '../src/world/maps';
-import { buildNYC } from '../src/world/region';
-import { toSave, type SaveData } from '../src/world/save';
-import { World } from '../src/world/world';
+import { MAPS, type MapRecord } from '../src/world/maps';
+import { planeRecord } from '../src/world/nycPlane';
 
 const dirs: string[] = [];
 const temp = () => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'registry-')); dirs.push(d); return d; };
@@ -93,13 +91,12 @@ describe('the registry', () => {
   it('puts a city on the list where its downtown is, as that is where a player arrives', () => {
     const r = new Registry(temp()), real = { lat: 51.507, lon: -0.128 }, c = nearestCell(real);
     r.add(entry({ ...raw('london', c.lat, c.lon), downtown: toLocal(c, real) }));
-    r.add({ id: 'nyc', name: 'New York', map: MAPS.nyc, save: savePath('nyc') });
+    r.add({ id: 'nyc', name: 'New York', map: planeRecord(), save: savePath('nyc') });
     const [london, nyc] = r.cities();
     expect(greatCircle(london, real)).toBeLessThan(0.01);
     expect(greatCircle(london, c)).toBeGreaterThan(1000);
-    // (New York's map is at 0.8 scale: what's on the list is Midtown, near Times Square)
+    // (what's on the list is Midtown, near Times Square)
     expect(greatCircle(nyc, { lat: 40.758, lon: -73.9855 })).toBeLessThan(300);
-    expect(greatCircle(nyc, fromLocal(MAPS.nyc.origin, MAPS.nyc.downtown, MAPS.nyc.scale))).toBeLessThan(0.01);
   });
 
   it('refuses ids that would not make a safe folder name, and ids it has', () => {
@@ -117,9 +114,9 @@ describe('the registry', () => {
   });
 
   describe('on the grid', () => {
-    it('takes New York where it is', () => {
+    it('takes New York in its cell of the plane', () => {
       const r = new Registry(temp());
-      expect(() => r.add({ id: 'nyc', name: 'New York', map: MAPS.nyc, save: savePath('nyc') })).not.toThrow();
+      expect(() => r.add({ id: 'nyc', name: 'New York', map: planeRecord(), save: savePath('nyc') })).not.toThrow();
     });
 
     it('refuses a city off the grid, and says where to put it', () => {
@@ -230,42 +227,6 @@ describe('the first start', () => {
     expect(r.first!.map.scale).toBe(1);
     expect(r.first!.map.half).toBe(planeCell(0, 0).half);
   });
-
-  it('moves an existing New York to the Earth\'s scale with its records, and leaves the old files', () => {
-    const d = temp(), r = new Registry(d);
-    setMap(MAPS.nyc);
-    const w = new World();
-    buildNYC(w);
-    const save = JSON.parse(JSON.stringify(toSave(w, 'region', 77))) as SaveData & { towerZones?: number };
-    // (as the live server has it: format 11, tower zones, no record)
-    save.version = 11; save.towerZones = 1;
-    delete (save as Partial<SaveData>).mapRecord;
-    const text = JSON.stringify({ save, players: [['p1', 'Pat']], seen: [['p1', 5]] }), log = JSON.stringify({ at: 1, who: 'p1', t: 'road', x: -1000, y: 5000 }) + '\n';
-    const mod = JSON.stringify({ reports: [{ id: 1, at: 1, x: -1000, y: 5000, note: '', by: '', byName: '', suspects: [] }], nextId: 2, ips: [], devices: [], seen: [] });
-    for (const [f, c] of [['region.json', text], ['actions.log', log], ['moderation.json', mod]]) fs.writeFileSync(path.join(d, f), c);
-    seedRegistry(r, d, 'region');
-
-    expect(r.first?.map.scale).toBe(1);
-    const moved = JSON.parse(fs.readFileSync(path.join(d, 'shards/nyc/region.json'), 'utf8')) as { save: SaveData & { towerZones?: number }; players: string[][]; seen: unknown[] };
-    expect(moved.save.mapRecord.half).toBe(25000);
-    expect(moved.save.buildings.length).toBe(save.buildings.length);
-    expect(moved.save.towerZones).toBe(1);
-    expect(moved.save.clock).toBe(77);
-    expect(moved.players).toEqual([['p1', 'Pat']]);
-    expect(moved.seen).toEqual([['p1', 5]]);
-    expect((JSON.parse(fs.readFileSync(path.join(d, 'shards/nyc/actions.log'), 'utf8')) as { y: number }).y).toBeGreaterThan(6000);
-    expect((JSON.parse(fs.readFileSync(path.join(d, 'shards/nyc/moderation.json'), 'utf8')) as { reports: { y: number }[] }).reports[0].y).toBeGreaterThan(6000);
-    // The rollback copy, untouched.
-    expect(fs.readFileSync(path.join(d, 'region.json'), 'utf8')).toBe(text);
-    expect(fs.readFileSync(path.join(d, 'moderation.json'), 'utf8')).toBe(mod);
-    // (but not the log: the moved one has it all, and two would waste a small disk)
-    expect(fs.existsSync(path.join(d, 'actions.log'))).toBe(false);
-    // And it happens once.
-    const again = new Registry(d);
-    fs.writeFileSync(path.join(d, 'region.json'), '{not read}');
-    seedRegistry(again, d);
-    expect(again.first?.map.scale).toBe(1);
-  }, 60000);
 
   it('stops with the old files as they were if there isn\'t room', () => {
     const d = temp(), r = new Registry(d), text = JSON.stringify({ save: { version: 11, map: 'nyc', net: { nodes: [], segs: [] }, buildings: [] }, pad: 'x'.repeat(2_000_000) }), log = '{"x":1,"y":2}\n';

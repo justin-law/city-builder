@@ -3,7 +3,7 @@ import { straight } from '../src/net/geometry';
 import { applyCommand, type Command } from '../src/online/commands';
 import { centreOf, type Building, type BuildingKind } from '../src/world/buildings';
 import { setMap } from '../src/world/maps';
-import { buildNYC, buildRegion, MANHATTAN_STREET_BY_STREET, rebuildDowntown, restoreFirstManhattan } from '../src/world/region';
+import { buildRegion, rebuildDowntown } from '../src/world/region';
 import { fromSave, toSave, type SaveData } from '../src/world/save';
 import { World } from '../src/world/world';
 import { setZone } from '../src/world/zoning';
@@ -180,20 +180,6 @@ describe('buildings placed by hand', () => {
     expect(w.buildings.size).toBe(n);
     expect(w.buildings.get(b.id)).toBe(b);
   }, 30_000);
-
-  it('keep Manhattan as it is rather than put the first one back over them', () => {
-    setMap('nyc');
-    const w = new World();
-    buildNYC(w);
-    w.manhattanDesign = MANHATTAN_STREET_BY_STREET;
-    // (one of the shared buildings on the island, nobody's land)
-    const b = [...w.buildings.values()].find((o) => o.kind === 'tower' && !w.plots!.ownerAt(centreOf(o)))!;
-    b.handPlaced = true;
-    const n = w.buildings.size;
-    expect(restoreFirstManhattan(w)).toBe(false);
-    expect(w.buildings.size).toBe(n);
-    setMap('region');
-  }, 60_000);
 
   it('still go when a player bulldozes them, in the shared world and the region', () => {
     const w = sharedWorld();

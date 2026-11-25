@@ -66,7 +66,7 @@ import { mapWindow } from './ui/mapWindow';
 import { buildDemoTown } from './world/demo';
 import { FirstSteps } from './ui/firstSteps';
 import { buildOldCity } from './world/oldCity';
-import { addMissingServices, buildRegion, buildTrueNYC, DOWNTOWN, DOWNTOWN_DESIGN, rebuildDowntown, restoreFirstManhattan } from './world/region';
+import { addMissingServices, buildRegion, buildTrueNYC, DOWNTOWN, DOWNTOWN_DESIGN, rebuildDowntown } from './world/region';
 import { currentMap, mapId, setMap } from './world/maps';
 import { fromLocal, type LatLon } from './world/geo';
 import { globeLink, planeSpotFromUrl, spotFromUrl, spotPlace } from './ui/sharedShell';
@@ -1102,8 +1102,6 @@ function loadGame(d: SaveData): void {
   // A region saved with an older downtown gets the current one, once, as the server does (unless a player holds land in it).
   if (d.mode === 'region' && mapId() === 'region' && world.downtownDesign < DOWNTOWN_DESIGN && rebuildDowntown(world)) setTimeout(() => hud.news('Downtown has been rebuilt since you were last here: denser blocks, built out to the lot lines.'), 800);
   addMissingServices(world); // (a region saved before sewage works and elementary schools existed)
-  // A New York saved with Manhattan street by street gets the first one back, as the server does.
-  if (restoreFirstManhattan(world)) setTimeout(() => hud.news('Manhattan is back to how New York first stood: a downtown in Midtown, and room to build.'), 800);
   mode = d.mode;
   if (mode === 'tutorial' && world.net.nodes.size) {
     const ns = [...world.net.nodes.values()];

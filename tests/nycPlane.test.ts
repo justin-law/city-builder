@@ -1,10 +1,4 @@
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
-import zlib from 'node:zlib';
-import { moveWorldsToPlane, piecesFile, PRE_PLANE } from '../server/planeMigration';
-import { Registry, savePath } from '../server/registry';
+import { describe, expect, it } from 'vitest';
 import { bez, straight, type V2 } from '../src/net/geometry';
 import { RoadNetwork } from '../src/net/network';
 import { fromLocal, greatCircle } from '../src/world/geo';
@@ -16,10 +10,6 @@ import { cell, cellId, cellToCell, fromCell } from '../src/world/plane';
 import { fromSave, toSave, type SaveData } from '../src/world/save';
 import { addStamp, waterDepth } from '../src/world/water';
 import { World } from '../src/world/world';
-
-const dirs: string[] = [];
-afterEach(() => { for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true }); });
-const temp = () => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'plane-')); dirs.push(d); return d; };
 
 /** A New York at the Earth's scale with a town in Midtown, and streets and a shop across the east border. */
 function world(): SaveData {
@@ -130,82 +120,5 @@ describe('moving New York to its cell of the plane', () => {
     expect(m.water).toBe('nyc-plane');
     expect(m.half).toBe(nycCell().half);
     expect(m.downtown.y).toBeGreaterThan(5000);
-  });
-});
-
-describe('on a server\'s first start', () => {
-  /** A data folder holding a New York at the Earth's scale, with its records. */
-  function server(): { d: string; reg: Registry; save: string; dir: string } {
-    const d = temp(), reg = new Registry(d), save = world(), id = 'nyc', dir = path.join(d, 'shards', id);
-    reg.add({ id, name: 'New York', map: trueRecord(), save: savePath(id) });
-    fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, 'region.json'), JSON.stringify({ save, players: [['a', 'Ann']], seen: [] }));
-    fs.writeFileSync(path.join(dir, 'actions.log'), `${JSON.stringify({ at: 1, who: 'a', t: 'road', x: 24000, y: 18000 })}\n`);
-    fs.writeFileSync(path.join(dir, 'photos.json'), JSON.stringify([{ id: 'p', x: 100, y: 100, cam: { x: 100, y: 100 }, name: 'A' }]));
-    return { d, reg, save: path.join(dir, 'region.json'), dir };
-  }
-  const read = (f: string) => JSON.parse(fs.readFileSync(f, 'utf8')) as { save: SaveData };
-
-  it('moves the world, its records and what lies past the border, once', () => {
-    const { d, reg, save, dir } = server();
-    moveWorldsToPlane(reg, d);
-    expect(reg.get('nyc')!.map.cell).toEqual({ row: 0, col: 0 });
-    expect(read(save).save.mapRecord.water).toBe('nyc-plane');
-    expect(fs.existsSync(piecesFile(d, cellId(cell(0, 1))))).toBe(true);
-    const a = JSON.parse(fs.readFileSync(path.join(dir, 'actions.log'), 'utf8').trim()) as V2;
-    expect(a.x).toBe(Math.round(planePlace({ x: 24000, y: 18000 }).x));
-    expect(fs.existsSync(path.join(dir, '.plane-new'))).toBe(false);
-    // The one way back: the world as it was, whole.
-    const back = JSON.parse(zlib.gunzipSync(fs.readFileSync(path.join(dir, PRE_PLANE))).toString('utf8')) as { save: SaveData };
-    expect(back.save.mapRecord.water).toBe('nyc-true');
-    const once = fs.readFileSync(save, 'utf8');
-    moveWorldsToPlane(new Registry(d), d);
-    expect(fs.readFileSync(save, 'utf8')).toBe(once);
-  });
-
-  it('stopped before the registry changes, does it all again from the same files', () => {
-    const { d, reg, save, dir } = server(), was = fs.readFileSync(save, 'utf8');
-    fs.mkdirSync(path.join(dir, '.plane-new'));
-    fs.writeFileSync(path.join(dir, '.plane-new', 'region.json'), 'half written');
-    moveWorldsToPlane(reg, d);
-    expect(read(save).save.mapRecord.cell).toBeTruthy();
-    expect(was).not.toBe(fs.readFileSync(save, 'utf8'));
-  });
-
-  it('stopped after the registry changes, only finishes putting the copies in place', () => {
-    const { d, reg, save, dir } = server();
-    fs.mkdirSync(path.join(dir, '.plane-new'));
-    fs.writeFileSync(path.join(dir, '.plane-new', 'region.json'), JSON.stringify({ moved: true }));
-    reg.setMap('nyc', planeRecord());
-    moveWorldsToPlane(new Registry(d), d);
-    expect(JSON.parse(fs.readFileSync(save, 'utf8'))).toEqual({ moved: true });
-    expect(fs.existsSync(path.join(dir, '.plane-new'))).toBe(false);
-  });
-
-  it('on any error leaves the world exactly as it was, and doesn\'t stop the server', () => {
-    const { d, reg, save, dir } = server();
-    const was = fs.readFileSync(save, 'utf8'), log = fs.readFileSync(path.join(dir, 'actions.log'), 'utf8');
-    // A world it can't move: not New York's frame, so the move itself throws half way.
-    const broken = JSON.parse(was) as { save: SaveData };
-    broken.save.map = 'region';
-    const text = JSON.stringify(broken);
-    fs.writeFileSync(save, text);
-    expect(() => moveWorldsToPlane(reg, d)).not.toThrow();
-    expect(reg.get('nyc')!.map.cell).toBeUndefined();
-    expect(reg.get('nyc')!.map.water).toBe('nyc-true');
-    expect(fs.readFileSync(save, 'utf8')).toBe(text);
-    expect(fs.readFileSync(path.join(dir, 'actions.log'), 'utf8')).toBe(log);
-    expect(fs.existsSync(path.join(dir, '.plane-new'))).toBe(false);
-    // Nor a file that won't parse.
-    fs.writeFileSync(save, 'not json');
-    expect(() => moveWorldsToPlane(new Registry(d), d)).not.toThrow();
-    expect(fs.readFileSync(save, 'utf8')).toBe('not json');
-  });
-
-  it('starts a New York with no world yet on the plane', () => {
-    const d = temp(), reg = new Registry(d);
-    reg.add({ id: 'nyc', name: 'New York', map: trueRecord(), save: savePath('nyc') });
-    moveWorldsToPlane(reg, d);
-    expect(reg.get('nyc')!.map.water).toBe('nyc-plane');
   });
 });

@@ -194,8 +194,7 @@ export function nycSharedRoads(offManhattan = false): V2[][] {
  * The pieces of the shared roads above that the street-by-street Manhattan (2026-10-16 to 10-18) took up and
  * laid its own streets and crossings in place of: Broadway down the middle of the island, and the crosstown
  * avenues and the Brooklyn and Bronx roads from Midtown, Chinatown and Washington Heights to the first waypoint
- * off the island. A world saved with that Manhattan as its New York gets them back (see region.ts,
- * restoreFirstManhattan); a New York built with the full Manhattan goes without them (nycSharedRoads).
+ * off the island. A New York built with the full Manhattan goes without them (nycSharedRoads).
  */
 export const NYC_MANHATTAN_PIECES: LL[][] = [
   [[-74.013, 40.704], [-73.995, 40.71], [-73.9848, 40.714], [-73.9848, 40.7513]],
@@ -204,28 +203,6 @@ export const NYC_MANHATTAN_PIECES: LL[][] = [
   [[-73.9781, 40.7563], [-73.93, 40.748]],
   [[-73.995, 40.71], [-73.99, 40.698]],
   [[-73.942, 40.835], [-73.925, 40.835]],
-];
-
-/**
- * The bridges and tunnels that Manhattan had to the other boroughs and New Jersey, from the island's shore to
- * where each met the shared roads (or ended): taken up with it (see region.ts, restoreFirstManhattan).
- */
-export const NYC_MANHATTAN_CROSSINGS: LL[][] = [
-  [[-73.99234, 40.70583], [-73.99, 40.698]], // Brooklyn Bridge
-  [[-73.97962, 40.71028], [-73.984, 40.6928]], // Manhattan Bridge
-  [[-73.97666, 40.71341], [-73.958, 40.7105], [-73.95, 40.708]], // Williamsburg Bridge
-  [[-73.95775, 40.75795], [-73.9535, 40.7575], [-73.9405, 40.7505], [-73.93, 40.748]], // Queensboro Bridge
-  [[-73.97531, 40.74631], [-73.9505, 40.7445], [-73.93, 40.748]], // Queens-Midtown Tunnel
-  [[-73.92938, 40.8006], [-73.925, 40.797], [-73.915, 40.772]], // Triborough Bridge
-  [[-73.925, 40.797], [-73.918, 40.807]],
-  [[-73.93505, 40.80547], [-73.926, 40.808]], // Third Avenue Bridge
-  [[-73.93441, 40.82754], [-73.928, 40.829], [-73.925, 40.835]], // Macombs Dam Bridge
-  [[-73.94604, 40.85396], [-73.9889, 40.8535]], // George Washington Bridge
-  [[-73.92739, 40.8461], [-73.9255, 40.8465]], // Washington Bridge
-  [[-73.99652, 40.75774], [-74.022, 40.7655], [-74.04, 40.7563]], // Lincoln Tunnel
-  [[-74.01278, 40.72426], [-74.034, 40.7275], [-74.0479, 40.7275]], // Holland Tunnel
-  [[-74.01372, 40.70624], [-74.008, 40.683], [-73.975, 40.685]], // Brooklyn-Battery Tunnel
-  [[-73.9151, 40.86988], [-73.91121, 40.87378], [-73.905, 40.885]], // Broadway, over the Broadway Bridge to the Bronx
 ];
 
 // ------------------------------------------------------------------ the water field
