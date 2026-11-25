@@ -239,8 +239,7 @@ describe('apartment variety', () => {
 
   it('every apartment style in every region, at every size: whole, up close, far off and as players get it', () => {
     // (the checks above looked at the eight new styles as laid out; this one at all of them, in the far meshes too, and after the centimetre
-    // rounding a save and the shared world's packed lots put every block through. The tenement row of the periods (style 14) is North
-    // America's and Manhattan's, kept as it was designed: its rooftop tanks and garage portals are known, see the audit)
+    // rounding a save and the shared world's packed lots put every block through.)
     const bad: string[] = [];
     let n = 0;
     for (const r of [null, ...REGIONS.map((x) => x.key)]) {
@@ -248,7 +247,6 @@ describe('apartment variety', () => {
       for (const size of SIZES) for (let s = 1; s <= 16; s++) {
         const b = plan(s * 31 + 7, size), key = styleKey(b) ?? '-';
         b.id = 600000 + n++;
-        if (key === 'period') continue;
         const back = roundTrip(b);
         back.id = 650000 + n;
         const say = `${r} ${key} ${size ?? 'medium'} seed ${s * 31 + 7}`;

@@ -102,17 +102,17 @@ export interface Space {
  */
 function garageRamp(b: Building, u: number, v: number): void {
   const shades = ['#55585f', '#44474e', '#33353b', '#232428'];
-  shades.forEach((c, k) => b.blocks.push({ u, v: v - 3 + k * 2, w: 6.4, d: 2, h: 0.08, color: c, plain: true }));
+  shades.forEach((c, k) => b.blocks.push({ u, v: v - 1.8 + k * 1.6, w: 6.4, d: 1.6, h: 0.08, color: c, plain: true })); // (from the lot's front, not out on the pavement)
   for (const s of [-1, 1]) b.blocks.push({ u: u + s * 3.45, v: v + 0.5, w: 0.5, d: 7, h: 1.1, color: '#b9b3a7', plain: true });
   const pv = v + 5; // portal
-  b.blocks.push({ u, v: pv, w: 8.4, d: 3, h: 3.4, color: '#c9c3b6', roof: 'flat', plain: true });
+  b.blocks.push({ u, v: pv - 0.05, w: 8.4, d: 3, h: 3.5, color: '#c9c3b6', roof: 'flat', plain: true }); // (5 cm proud: set into a building's front, its face in the wall's plane flickered; 3.5 m, clear of a first-floor balcony's 3.4)
   b.blocks.push({ u, v: pv - 1.55, w: 6, d: 0.1, h: 2.5, color: '#111216', plain: true }); // opening
   b.blocks.push({ u, v: pv - 1.6, w: 6.8, d: 0.12, h: 0.45, y0: 2.6, color: '#f2c14e', plain: true }); // header stripe
-  b.blocks.push({ u, v: pv - 0.6, w: 2.2, d: 0.25, h: 2.2, y0: 3.4, color: '#1f5fbf', plain: true }); // P sign
-  b.blocks.push({ u: u - 0.4, v: pv - 0.75, w: 0.35, d: 0.06, h: 1.5, y0: 3.75, color: '#ffffff', plain: true });
-  b.blocks.push({ u: u + 0.05, v: pv - 0.75, w: 0.85, d: 0.06, h: 0.3, y0: 4.95, color: '#ffffff', plain: true });
-  b.blocks.push({ u: u + 0.05, v: pv - 0.75, w: 0.85, d: 0.06, h: 0.3, y0: 4.35, color: '#ffffff', plain: true });
-  b.blocks.push({ u: u + 0.45, v: pv - 0.75, w: 0.3, d: 0.06, h: 0.9, y0: 4.35, color: '#ffffff', plain: true });
+  b.blocks.push({ u, v: pv - 0.6, w: 2.2, d: 0.25, h: 2.2, y0: 3.5, color: '#1f5fbf', plain: true }); // P sign
+  b.blocks.push({ u: u - 0.4, v: pv - 0.75, w: 0.35, d: 0.06, h: 1.5, y0: 3.85, color: '#ffffff', plain: true });
+  b.blocks.push({ u: u + 0.05, v: pv - 0.75, w: 0.85, d: 0.06, h: 0.3, y0: 5.05, color: '#ffffff', plain: true });
+  b.blocks.push({ u: u + 0.05, v: pv - 0.75, w: 0.85, d: 0.06, h: 0.3, y0: 4.45, color: '#ffffff', plain: true });
+  b.blocks.push({ u: u + 0.45, v: pv - 0.75, w: 0.3, d: 0.06, h: 0.9, y0: 4.45, color: '#ffffff', plain: true });
   (b.clear ??= []).push({ u, v: v + 1, w: 9, d: 12 });
   b.paved.push({ u, v: Math.max(0.5, v - 3) / 2, w: 6.4, d: Math.max(1, v - 3) }); // drive from the street (with an apron over the sidewalk)
 }
@@ -707,9 +707,9 @@ function apartmentLayout(b: Building, rnd: () => number): void {
         add({ u, v: 12, w: wk - 0.1, d: 15, h: hk, color: pick(BRICK), roof: 'flat' });
         add({ u, v: 4.7, w: wk + 0.3, d: 0.9, h: 1.1, y0: hk - 0.6, color: pick(CORNICE), plain: true });
         add({ u: u + wk * 0.22, v: 4.1, w: Math.min(3.2, wk * 0.3), d: 0.9, h: hk - 6.5, y0: 3.4, color: '#33363b', plain: true }); // fire escape
-        if (form === 1) add({ u: u - wk * 0.2, v: 3.4, w: 2.2, d: 2.2, h: 1.1, color: '#b9b2a4', plain: true }); // the stoop
+        if (form === 1 && Math.abs(u - wk * 0.2 + 10) > 5.4) add({ u: u - wk * 0.2, v: 3.4, w: 2.2, d: 2.2, h: 1.1, color: '#b9b2a4', plain: true }); // the stoop (none in the garage's way: its ramp comes in at u -10)
         if (form === 2) add({ u, v: 3.9, w: wk - 1, d: 1.4, h: 0.25, y0: 3.3, color: pick(AWNINGS), plain: true }); // shops along the pavement
-        if (rnd() < 0.7) add({ u: u - 3, v: 15, w: 2.6, d: 2.6, h: 3.4, y0: hk + 1.2, color: '#8a5a3c', plain: true });
+        if (rnd() < 0.7) add({ u: u - 3, v: 15, w: 2.6, d: 2.6, h: 3.4, y0: hk + 1.2, color: '#8a5a3c', plain: true, tank: 1.2 }); // (a water tank on its legs: without them it hung in the air)
       }
       break;
     }
@@ -737,7 +737,7 @@ function apartmentLayout(b: Building, rnd: () => number): void {
         add({ u: 0, v: 13, w: 41.2, d: 16.2, h: 1, y0: h - 1.2, color: cornice, plain: true });
         add({ u: -3, v: 14, w: 26, d: 9, h: 3.4, y0: h, color: brick, roof: 'flat' }); // penthouse
         tank(14, 14, h);
-        if (rnd() < 0.5) add({ u: 13, v: 26, w: 14, d: 16, h: h * 0.9, color: brick, roof: 'flat' });
+        if (rnd() < 0.5) add({ u: 12.8, v: 26, w: 13.6, d: 16, h: h * 0.9, color: brick, roof: 'flat' });
       }
       break;
     }
@@ -748,9 +748,9 @@ function apartmentLayout(b: Building, rnd: () => number): void {
         b.trees = [{ u: 0, v: 7, s: 0.9 }, { u: 0, v: 14, s: 1 }];
       } else if (form === 2) { // an L with brick ends
         const brick = pick(BRICK);
-        add({ u: -3, v: 16.5, w: 34, d: 8, h, color: stucco, roof: 'hip', rise: 2.2, roofColor: tile });
+        add({ u: -4.75, v: 16.5, w: 30.5, d: 8, h, color: stucco, roof: 'hip', rise: 2.2, roofColor: tile }); // (up to the brick end's side wall: run into it, their eaves fought)
         add({ u: 15, v: 11, w: 9, d: 16, h, color: brick, roof: 'hip', rise: 2.2, roofColor: tile });
-        b.trees = [{ u: -12, v: 7, s: 1 }, { u: 0, v: 8, s: 0.85 }];
+        b.trees = [{ u: -17, v: 7, s: 1 }, { u: 0, v: 8, s: 0.85 }]; // (clear of the garage's portal at u -10)
       } else { // a U round a court
         add({ u: 0, v: 17, w: 40, d: 7, h, color: stucco, roof: 'hip', rise: 2.2, roofColor: tile });
         for (const su of [-1, 1]) add({ u: su * 16, v: 8.5, w: 8, d: 10, h, color: stucco, roof: 'hip', rise: 2.2, roofColor: tile });
@@ -771,7 +771,7 @@ function apartmentLayout(b: Building, rnd: () => number): void {
         }
       } else { // a slab
         add({ u: -2, v: 15, w: 34, d: 11, h, color: brick, roof: 'flat' });
-        add({ u: -2, v: 9.3, w: 5, d: 0.6, h, color: '#d8d2c4', plain: true }); // the stair window strip
+        add({ u: -2, v: 9.3, w: 5, d: 0.6, h: h - 0.05, color: '#d8d2c4', plain: true }); // the stair window strip (its top under the roof deck's: level, they fought)
         add({ u: -2, v: 15, w: 8, d: 6, h: 3.6, y0: h, color: brick, plain: true }); // lift motor room
       }
       b.trees = [{ u: -18, v: 4, s: 1 }, { u: 0, v: 4.5, s: 0.9 }, { u: 19, v: 5, s: 1 }];
@@ -807,12 +807,12 @@ function apartmentLayout(b: Building, rnd: () => number): void {
       } else {
         add({ u: 0, v: 13, w: 40, d: 14, h, color: brick, roof: 'flat' });
         for (const u of form === 2 ? [-10, 10] : [-13, 0, 13]) {
-          add({ u, v: 5.4, w: form === 2 ? 7 : 5, d: 1.6, h: h - 3.2, y0: 3.2, color: pale, roof: 'flat' });
+          add({ u, v: 5.4, w: form === 2 ? 7 : 5, d: 1.6, h: h - 3.35, y0: 3.2, color: pale, roof: 'flat' }); // (their tops just under the roof they lean on: level, the two decks fought)
           add({ u, v: 12, w: form === 2 ? 11 : 8, d: 12, h: 2.4, y0: h, color: brick, plain: true }); // the stepped skyline
         }
         if (form === 2) add({ u: 0, v: 5.8, w: 6, d: 0.6, h: 6, color: pale, plain: true }); // a tall arched doorway, more or less
       }
-      if (rnd() < 0.6) add({ u: 13, v: 26, w: 14, d: 16, h: h * 0.85, color: brick, roof: 'flat' });
+      if (rnd() < 0.6) add({ u: 12.8, v: 26, w: 13.6, d: 16, h: h * 0.85, color: brick, roof: 'flat' });
       break;
     }
     case 7: { // podium and tower
@@ -839,17 +839,17 @@ function apartmentLayout(b: Building, rnd: () => number): void {
       } else if (form === 2) { // a corner that rises a floor higher under a tilted roof
         add({ u: -5, v: 13, w: 30, d: 14, h: h - 4.6, y0: 4.6, color: tones[1], roof: 'flat' });
         add({ u: 15, v: 12.5, w: 10, d: 15, h: h - 4.6 + 3.2, y0: 4.6, color: tones[0], roof: 'flat' });
-        add({ u: 15, v: 12.5, w: 11.5, d: 16.5, h: 0.5, y0: h + 3.6, color: '#3d444d', plain: true });
+        add({ u: 15, v: 12.5, w: 11.5, d: 16.5, h: 0.5, y0: h + 3.2, color: '#3d444d', plain: true }); // (on the corner's roof: 40 cm over it, it hung in the air)
         for (const u of [-14, -4]) add({ u, v: 5.7, w: 4, d: 0.8, h: h - 8, y0: 6, color: tones[2], plain: true });
       } else {
         for (let k = 0; k < 4; k++) add({ u: -15 + k * 10, v: 13 - (k % 2 ? 0.5 : 0), w: 10, d: 14 + (k % 2 ? 1 : 0), h: h - 4.6, y0: 4.6, color: tones[k % 3], roof: 'flat' });
       }
-      if (rnd() < 0.6) add({ u: 13, v: 26, w: 14, d: 16, h, color: tones[1], roof: 'flat' });
+      if (rnd() < 0.6) add({ u: 12.8, v: 26, w: 13.6, d: 16, h: h - 0.6, color: tones[1], roof: 'flat' }); // (a little lower and narrower than the blocks it meets: level and flush, their parapets and end walls fought)
       break;
     }
     default: { // painted slab
       add({ u: 0, v: 13, w: 40, d: 14, h, color: wall, roof: 'flat' });
-      if (rnd() < 0.6) add({ u: 13, v: 26, w: 14, d: 16, h: h * 0.85, color: wall, roof: 'flat' }); // L wing
+      if (rnd() < 0.6) add({ u: 12.8, v: 26, w: 13.6, d: 16, h: h * 0.85, color: wall, roof: 'flat' }); // L wing (20 cm in from the end wall: flush, the two walls' windows fought where they overlap)
       add({ u: 0, v: 13, w: 41, d: 15, h: 1.2, y0: h, color: trim, plain: true }); // parapet
     }
   }
