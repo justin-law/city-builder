@@ -204,6 +204,8 @@ function ask(text, { input, go = 'OK', danger } = {}) {
     $('askGo').className = danger ? 'danger solid' : 'primary';
     d.onclose = () => done(d.returnValue !== 'yes' ? null : input === undefined ? true : i.value.trim() || null);
     d.returnValue = '';
+    // (Enter in the line means go: left to the form, it presses the first button, Cancel)
+    i.onkeydown = (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); d.close('yes'); } };
     d.showModal();
     if (input !== undefined) { i.focus(); i.select(); }
   });

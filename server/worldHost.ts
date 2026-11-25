@@ -1032,7 +1032,7 @@ export function createWorldHost(o: HostOptions) {
       switch (a.act) {
         case 'save': save(); return 'Saved.';
         case 'backup': save(); return `Backed up as ${backups.take('manual')}.`;
-        case 'announce': all({ type: 'news', text: String(a.value ?? '').slice(0, 200) }); return `Told ${clients.size} player${clients.size === 1 ? '' : 's'}.`;
+        case 'announce': all({ type: 'news', text: String(a.value ?? '').slice(0, 200), hall: true }); return `Told ${clients.size} player${clients.size === 1 ? '' : 's'}.`;
         case 'cash': known(); if (!Number.isFinite(value)) throw new Error('Not a number.'); plots.pay(id, value - plots.cashOf(id)); return `${name}'s treasury is now $${fmt(value)}.`;
         case 'influence': known(); if (!Number.isFinite(value)) throw new Error('Not a number.'); plots.grant(id, value, true); return `${name}'s influence is now ${Math.floor(value)}.`;
         case 'tier': { // put a town at any tier, up or down: no reward for the jump (see Goals.setTier)

@@ -85,8 +85,9 @@ describe('City Hall overview', () => {
     expect((await overview()).groups[0].members.map((m) => m.id)).toEqual([lines[0].id]);
     expect((await act({ act: 'group-remove', id: lines[1].id })).ok).toBe(false);
 
-    // A message to every city awake: none are, and none wake for it.
-    expect((await act({ act: 'announce-all', value: 'Hello all' })).text).toMatch(/0 cities/);
+    // A message to everyone: it reaches both players on the globe down their world lines, though no city is awake, and none wakes for it.
+    expect((await act({ act: 'announce-all', value: 'Hello all' })).text).toMatch(/Told 2 players.*0 cities/);
+    await until(() => lines.every((l) => l.got.some((m) => m.type === 'news' && m.text === 'Hello all' && m.hall)));
     expect((await act({ act: 'announce-all', value: '  ' })).ok).toBe(false);
     expect([...f.shards.values()].map((s) => s.state)).toEqual(['asleep', 'asleep']);
   }, 60000);

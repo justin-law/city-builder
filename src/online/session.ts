@@ -370,7 +370,7 @@ export async function joinRegion(g: Game): Promise<void> {
         if (m.deals.length > world.growth.deals.length) hud.news('A corporation has an offer for you.');
         world.growth.deals = m.deals;
       } else if (m.type === 'result') { if (m.text || !m.ok) hud.onMessage(m.text, !m.ok); if (!m.ok) tools.roadRefused(); }
-      else if (m.type === 'news') hud.news(m.text);
+      else if (m.type === 'news') { if (m.hall) hud.announce(m.text); else hud.news(m.text); }
       else if (m.type === 'guests') {
         if (m.all) clientRules.guests = new Set(m.all);
         for (const g of m.add ?? []) clientRules.guests.add(g);

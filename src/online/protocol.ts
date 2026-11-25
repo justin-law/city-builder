@@ -169,7 +169,7 @@ export type FromServer =
       /** Who holds which plot: only when that has changed. */
       plots?: ReturnType<Plots['save']> }
   | { type: 'result'; ok: boolean; text: string }
-  | { type: 'news'; text: string }
+  | { type: 'news'; text: string; /** From City Hall's Announce: shown even where city news is muted (the shared world). */ hall?: boolean }
   | { type: 'players'; players: PlayerInfo[] }
   | { type: 'tick'; stats: SimStats; approval: number; mood: Mood; demand: { r: number; c: number; o: number; i: number }; /** How tall downtown builds (see setTowerScale): the Build menu's previews are drawn at it. */ towerScale?: number; influence: number; lights: number[]; money: Money; /** (only when they have changed) */ books?: RegionBooks }
   /** The corporate offers open to this player (sent when they change). */

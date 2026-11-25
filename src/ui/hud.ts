@@ -1041,6 +1041,24 @@ export class Hud {
     this.notices.add(kind, text, this.clock());
     this.toast(text);
   }
+  private lastHall = { text: '', at: 0 };
+  /**
+   * A message from City Hall: shown even where city news is muted (the shared world), and up longer than a city message.
+   * A player whose view spans several cities hears an announcement to every city once from each: the repeats are dropped.
+   */
+  announce(text: string): void {
+    const now = Date.now();
+    if (text === this.lastHall.text && now - this.lastHall.at < 15000) return;
+    this.lastHall = { text, at: now };
+    const line = `City Hall: ${text}`;
+    this.notices.add('city', line, this.clock());
+    this.onMessage(line);
+    const t = $('toast');
+    if (t.classList.contains('show') && t.textContent === phoneText(line)) {
+      clearTimeout(this.toastTimer);
+      this.toastTimer = window.setTimeout(() => { t.className = ''; this.nextNews(); }, Math.min(12000, 4000 + text.length * 50));
+    }
+  }
   private toast(text: string): void {
     this.newsQueue.push(text);
     if (!$('toast').classList.contains('show')) this.nextNews();

@@ -814,12 +814,15 @@ export async function startFront(o: FrontOptions): Promise<Front> {
           for (const l of lines) if (l.id === id) raw(l.ws, { type: 'result', ok: true, text: `City Hall took you out of ${g.name}.` });
           return `${name} is out of ${g.name}.`;
         }
-        // (one message to everyone online, in every city awake: a city asleep has nobody in it)
+        // (one message to everyone online: down each browser's world line, which reaches a player over empty land or on the
+        // globe too, and in every city awake for anyone connected to a city alone; the browser drops the repeats)
         case 'announce-all': {
           const text = String(a.value ?? '').slice(0, 200);
           if (!text.trim()) throw new Error('Say something.');
+          const people = new Set<string>();
+          for (const l of lines) { raw(l.ws, { type: 'news', text, hall: true }); people.add(l.id); }
           const told = [...shards.values()].filter((s) => s.state === 'ready');
-          return Promise.all(told.map((s) => s.peek<string>('act', { act: 'announce', value: text }))).then(() => `Told everyone online in ${told.length} cit${told.length === 1 ? 'y' : 'ies'}.`);
+          return Promise.all(told.map((s) => s.peek<string>('act', { act: 'announce', value: text }))).then(() => `Told ${people.size} player${people.size === 1 ? '' : 's'} online (and everyone in ${told.length} cit${told.length === 1 ? 'y' : 'ies'} awake).`);
         }
         // A guest's work (named places, group place, roads and buildings in every city) given to an account, as if the guest had
         // signed in to it from its own menu (mergeGuest): for a guest whose browser is gone. `id` the guest, `to` the account.
