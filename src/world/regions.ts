@@ -163,6 +163,8 @@ export interface StyleDef {
   key: string;
   regions: Partial<Record<RegionKey | '*', number>>;
   fits?: (b: Building) => boolean;
+  /** Built now and then outside the regions it belongs to (OUT_OF_REGION_CHANCE): the apartment variety pass's styles. */
+  roams?: boolean;
 }
 export const STYLES: StyleDef[] = [
   { id: 1, kind: 'rowhouse', key: 'terrace', regions: { '*': 1 } },
@@ -314,6 +316,8 @@ STYLES.push(
   { id: 194, kind: 'apartments', key: 'pilotisSlab', regions: { '*': 0.08, westernEurope: 0.45, centralEurope: 0.35, easternEurope: 0.5, britishIsles: 0.45, nordic: 0.3, latinAmerica: 0.3, mena: 0.2 }, fits: cityBlock },
   { id: 195, kind: 'apartments', key: 'brickMansard', regions: { '*': 0.15, usNortheast: 0.5, britishIsles: 0.6, centralEurope: 0.25, easternEurope: 0.2 }, fits: (b) => (b.size === 'small' || (b.size ?? 'medium') === 'medium') && !keptOut(b) },
 );
+// ("Let the out of region styles appear at a low chance", 25 November: each of the eight is built now and then where it doesn't belong.)
+for (const s of STYLES) if (s.id >= 188 && s.id <= 195) s.roams = true;
 
 /** Out past the inner ring, where a town gives way to villages and fields. */
 const outskirts = (b: Building): boolean => Math.hypot(b.ox + b.vx * b.d / 2 - DOWNTOWN.x, b.oy + b.vy * b.d / 2 - DOWNTOWN.y) > RINGS.inner;
@@ -413,6 +417,13 @@ export function regionAt(p: V2, seed: number, region: RegionInfo = worldRegion()
 }
 
 /**
+ * How often a new building whose kind has roaming styles (StyleDef.roams: the apartment variety pass's eight) takes one from outside its
+ * region: a Deco block in Osaka, a courtyard block in Phoenix, about one apartment building in twenty. Its looks that go by the region (the
+ * courtyard block's walls and roof, the Deco block's water tank) are still the region's: layouts/apartments.ts.
+ */
+export const OUT_OF_REGION_CHANCE = 0.05;
+
+/**
  * The style a new building of this kind takes (undefined: the kind has no styles yet): with the building's seed, by the weights of
  * the region's own styles (`local` of the time; near a border, sometimes the neighbour's: regionAt) and of the global ones, among those
  * its lot suits.
@@ -423,6 +434,11 @@ export function pickStyle(b: Building, kind: BuildingKind, seed: number, region:
   const key = regionById(regionAt({ x: b.ox + b.vx * b.d / 2, y: b.oy + b.vy * b.d / 2 }, seed, region))?.key;
   const own = key ? all.filter((s) => (s.regions[key] ?? 0) > 0) : [], global = all.filter((s) => (s.regions['*'] ?? 0) > 0);
   // (outside North America only the region's own, where it has any: the global set is an American suburb, and looks it)
+  // Now and then, a roaming style from somewhere else (one the region builds neither as its own nor from the global set), any of those the
+  // lot suits alike. By the seed, as the rest: the same on every reload and every screen; where none suits (Manhattan's keep-out), no draw.
+  const native = (s: StyleDef) => (key !== undefined && (s.regions[key] ?? 0) > 0) || ((s.regions['*'] ?? 0) > 0 && (keepsGlobal(key) || !own.length));
+  const foreign = all.filter((s) => s.roams && !native(s));
+  if (foreign.length && unit(seed, 0x1b873593) < OUT_OF_REGION_CHANCE) return foreign[Math.min(foreign.length - 1, (unit(seed, 0x68e31da4) * foreign.length) | 0)].id;
   const lean = own.length && global.length ? (keepsGlobal(key) ? localShare({ x: b.ox + b.vx * b.d / 2, y: b.oy + b.vy * b.d / 2 }) : 1) : own.length ? 1 : 0;
   const pool = unit(seed, 0x51ed270b) < lean ? own : global, weight = (s: StyleDef) => (pool === own ? s.regions[key!]! : s.regions['*']!);
   let r = unit(seed, 0x2c1b3c6d) * pool.reduce((n, s) => n + weight(s), 0);

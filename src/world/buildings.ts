@@ -858,8 +858,11 @@ function apartmentLayout(b: Building, rnd: () => number): void {
   // Six flats a storey (the other sizes are measured against this one: see applyCapacity). Homes are built to
   // the height their floors give, whatever the size of the city: as tall as it looks, as many homes as it shows.
   b.households = Math.round((h / 3.2) * 6);
-  garageRamp(b, -10, 1);
-  underground(b, b.households, -10, 1);
+  // (the Sun Belt's garden court: its ramp a metre further in, off the pavement it ran out onto, and on the side clear of its pool; elsewhere
+  // as built, Manhattan's with it)
+  const [ru, rv] = garden ? [12, 2] : [-10, 1];
+  garageRamp(b, ru, rv);
+  underground(b, b.households, ru, rv);
 }
 
 /**

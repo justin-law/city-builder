@@ -3,9 +3,10 @@ import { straight } from '../src/net/geometry';
 import { buildingChunk, buildingParts } from '../src/render/buildingMesh';
 import { planBuilding, type Block, type Building } from '../src/world/buildings';
 import { APARTMENT_STYLES } from '../src/world/layouts/apartments';
-import { forceRegion, REGIONS, setStyleKeepOut, styleKey } from '../src/world/regions';
+import { forceRegion, keepsGlobal, OUT_OF_REGION_CHANCE, REGIONS, setStyleKeepOut, STYLES, styleKey } from '../src/world/regions';
 import type { SizeId } from '../src/world/sizes';
 import { World } from '../src/world/world';
+import { Palette, packLot, unpackLot } from '../src/world/savePack';
 
 // The apartment variety pass (24 November): eight more apartment styles (layouts/apartments.ts), picked by region and lot size.
 
@@ -53,9 +54,12 @@ function faults(b: Building): string[] {
   return out;
 }
 
-/** Faces of different colours facing the same way in the same plane (within 1.5 mm) and overlapping: they would flicker (z-fighting). */
-function zFights(b: Building): number {
-  const P = buildingChunk(b).P, C = buildingChunk(b).C, groups = new Map<string, { p: number[][]; n: number[]; d: number; c: number[] }[]>();
+/**
+ * Faces of different colours facing the same way in the same plane (within 1.5 mm) and overlapping: they would flicker (z-fighting). Of the
+ * building as drawn up close, or of the triangles given (a far mesh's).
+ */
+function zFights(b: Building, tris?: { P: ArrayLike<number>; C: ArrayLike<number> }): number {
+  const { P, C } = tris ?? buildingChunk(b), groups = new Map<string, { p: number[][]; n: number[]; d: number; c: number[] }[]>();
   for (let o = 0; o < P.length; o += 9) {
     const p = [[P[o], P[o + 1], P[o + 2]], [P[o + 3], P[o + 4], P[o + 5]], [P[o + 6], P[o + 7], P[o + 8]]];
     const a = [p[1][0] - p[0][0], p[1][1] - p[0][1], p[1][2] - p[0][2]], c = [p[2][0] - p[0][0], p[2][1] - p[0][1], p[2][2] - p[0][2]];
@@ -99,6 +103,20 @@ function overlap(a: number[][], b: number[][], n: number[]): number {
   }
   return poly.length < 3 ? 0 : Math.abs(area(poly));
 }
+
+/** The new styles a region builds of its own (by its weights, or from the global set in North America): the rest come only now and then. */
+const nativeTo = (key: string): Set<string> => {
+  const own = (k: string) => STYLES.filter((s) => s.kind === 'apartments' && (s.regions[k as 'nordic'] ?? 0) > 0).length > 0;
+  return new Set(STYLES.filter((s) => NEW.includes(s.key) && ((s.regions[key as 'nordic'] ?? 0) > 0 || ((s.regions['*'] ?? 0) > 0 && (keepsGlobal(key) || !own(key))))).map((s) => s.key));
+};
+
+/** The far meshes (level 1, each block a box; level 2, the low ones flattened) as triangles, what a chunk stands in with until it is built in full. */
+const far = (b: Building, level: number) => {
+  const geo = [...buildingParts([b]).values()][0].lod!(level) as unknown as { getAttribute(n: string): { array: ArrayLike<number> } };
+  return { P: geo.getAttribute('position').array, C: geo.getAttribute('color').array };
+};
+/** The building as a save, or a shared-world player, gets it: every block to the centimetre (savePack.ts, the server's packed lots). */
+const roundTrip = (b: Building): Building => { const p = new Palette(); return unpackLot(JSON.parse(JSON.stringify(packLot(b, p))), p.list); };
 
 describe('apartment variety', () => {
   afterEach(() => { forceRegion(null); setStyleKeepOut(null); });
@@ -165,6 +183,91 @@ describe('apartment variety', () => {
     forceRegion('usNortheast');
     setStyleKeepOut(() => true);
     for (const size of SIZES) for (const b of many(size, 60)) expect(NEW).not.toContain(styleKey(b));
+  });
+
+  it('now and then (OUT_OF_REGION_CHANCE, about one in twenty) a region builds one of the new styles that is not its own', () => {
+    expect(OUT_OF_REGION_CHANCE).toBeGreaterThan(0.02);
+    expect(OUT_OF_REGION_CHANCE).toBeLessThan(0.1);
+    let foreign = 0, n = 0;
+    const kinds = new Set<string>();
+    REGIONS.forEach((r, ri) => {
+      forceRegion(r.key);
+      const home = nativeTo(r.key);
+      let here = 0, m = 0;
+      // (seeds of each region's own: a few hundred lots are too few to see one in twenty in, and the same few would show the same share everywhere)
+      for (const size of [undefined, 'small', 'large'] as const) for (let s = 1; s <= 700; s++) {
+        const b = plan(ri * 5000 + s, size);
+        const k = styleKey(b) ?? '-';
+        m++;
+        if (NEW.includes(k) && !home.has(k)) { here++; kinds.add(k); }
+      }
+      // (each region on its own: 2100 lots, about 105 to come)
+      expect(here / m, `${r.key}: ${here} of ${m}`).toBeGreaterThan(OUT_OF_REGION_CHANCE * 0.4);
+      expect(here / m, `${r.key}: ${here} of ${m}`).toBeLessThan(OUT_OF_REGION_CHANCE * 1.8);
+      foreign += here; n += m;
+    });
+    expect(foreign / n).toBeGreaterThan(OUT_OF_REGION_CHANCE * 0.8);
+    expect(foreign / n).toBeLessThan(OUT_OF_REGION_CHANCE * 1.2);
+    // (every style some region lacks turns up there: all but glass flats, which every region builds)
+    for (const k of NEW) if (REGIONS.some((r) => !nativeTo(r.key).has(k))) expect(kinds.has(k), `${k} built somewhere it doesn't belong`).toBe(true);
+    expect(kinds.size).toBe(NEW.length - 1);
+  }, 60000);
+
+  it('a style from elsewhere is the same building every time, and still stands on the ground, inside its lot, nothing floating, no faces fighting', () => {
+    const met = new Set<string>();
+    for (const r of REGIONS) {
+      forceRegion(r.key);
+      const home = nativeTo(r.key);
+      for (const size of SIZES) {
+        const seen = new Map<string, number>();
+        for (let s = 1; s <= 700; s++) {
+          const b = plan(s, size), key = styleKey(b) ?? '-';
+          if (!NEW.includes(key) || home.has(key) || (seen.get(key) ?? 0) >= 3) continue;
+          seen.set(key, (seen.get(key) ?? 0) + 1);
+          met.add(`${r.key}:${key}`);
+          const again = plan(s, size);
+          expect(JSON.stringify([again.style, again.blocks, again.trees, again.paved])).toBe(JSON.stringify([b.style, b.blocks, b.trees, b.paved]));
+          expect(faults(b), `${r.key} ${key} ${size ?? 'medium'} seed ${s}`).toEqual([]);
+          expect(zFights(b), `${r.key} ${key} ${size ?? 'medium'} seed ${s}`).toBe(0);
+          expect(b.households).toBeGreaterThan(0);
+        }
+      }
+      // (every new style that isn't the region's own turns up there)
+      for (const k of NEW) if (!home.has(k)) expect(met.has(`${r.key}:${k}`), `${r.key} builds ${k} now and then`).toBe(true);
+    }
+  }, 240000);
+
+  it('every apartment style in every region, at every size: whole, up close, far off and as players get it', () => {
+    // (the checks above looked at the eight new styles as laid out; this one at all of them, in the far meshes too, and after the centimetre
+    // rounding a save and the shared world's packed lots put every block through. The tenement row of the periods (style 14) is North
+    // America's and Manhattan's, kept as it was designed: its rooftop tanks and garage portals are known, see the audit)
+    const bad: string[] = [];
+    let n = 0;
+    for (const r of [null, ...REGIONS.map((x) => x.key)]) {
+      forceRegion(r);
+      for (const size of SIZES) for (let s = 1; s <= 16; s++) {
+        const b = plan(s * 31 + 7, size), key = styleKey(b) ?? '-';
+        b.id = 600000 + n++;
+        if (key === 'period') continue;
+        const back = roundTrip(b);
+        back.id = 650000 + n;
+        const say = `${r} ${key} ${size ?? 'medium'} seed ${s * 31 + 7}`;
+        for (const f of faults(b)) bad.push(`${say}: ${f}`);
+        if (zFights(b)) bad.push(`${say}: faces fight up close`);
+        for (const level of [1, 2]) if (zFights(b, far(b, level))) bad.push(`${say}: faces fight in the far mesh ${level}`);
+        if (zFights(back)) bad.push(`${say}: faces fight after the round trip`);
+        if (JSON.stringify(faults(back)) !== JSON.stringify(faults(b))) bad.push(`${say}: the round trip changed it: ${faults(back).join('; ')}`);
+      }
+    }
+    expect(bad.slice(0, 20)).toEqual([]);
+  }, 240000);
+
+  it('Manhattan draws nothing from elsewhere: its buildings are the ones it had', () => {
+    forceRegion('usNortheast');
+    setStyleKeepOut(() => true);
+    const kept = SIZES.flatMap((size) => many(size, 120).map((b) => b.style ?? -1));
+    // (every apartment style there is one of the older ones, and the region's own pick: as before the roaming styles)
+    for (const id of kept) expect(id < 188 || id > 195, `style ${id}`).toBe(true);
   });
 
   it('costs what the apartments did: about as many triangles up close, no more far off', () => {

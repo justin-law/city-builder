@@ -2,7 +2,7 @@ import type { Block, Building } from '../buildings';
 import { BRICK, CORNICE, stallRows, underground, waterTank } from '../layoutParts';
 import { worldRegion, regionById, keepsGlobal } from '../regions';
 import { floorArea, sizeOf } from '../sizes';
-import { GERMAN_RENDER, JAPAN_WALLS, MED_ROOFS, MED_SHUTTERS, MED_WALLS, NORDIC_RENDER, RED_TILES, SLATE, SUN_STUCCO, SUN_TILES, WESTERN_SHUTTERS, WESTERN_WALLS } from './regional';
+import { AFRICA_WALLS, GERMAN_RENDER, JAPAN_ROOFS, JAPAN_WALLS, LATAM_FLATS, MED_ROOFS, MED_SHUTTERS, MED_WALLS, MENA_WALLS, NORDIC_RENDER, OZ_WEATHERBOARD, RED_TILES, SEA_PAINT, SLATE, SOUTH_ASIA_PAINT, SUN_STUCCO, SUN_TILES, WESTERN_SHUTTERS, WESTERN_WALLS } from './regional';
 
 /**
  * More apartment buildings (the apartment variety pass, 24 November: "more variety in architecture style to apartment buildings").
@@ -192,7 +192,10 @@ export function glassFlats(b: Building, rnd: () => number, scale = 1): void {
 
 // ---- the courtyard block
 
-/** Each region's courtyard block: its walls, its roof (or a flat one), shutters. */
+/**
+ * Each region's courtyard block: its walls, its roof (or a flat one), shutters. (Built now and then outside Europe too, OUT_OF_REGION_CHANCE
+ * in regions.ts: there in the region's own walls and roofs, so it reads as a block of that city's, built to a European plan.)
+ */
 function perimeterLook(rnd: () => number): { walls: readonly string[]; roof: 'hip' | 'mansard' | 'flat'; roofs: readonly string[]; tiles?: boolean; shutters?: readonly string[] } {
   switch (regionKey()) {
     case 'westernEurope': return { walls: WESTERN_WALLS, roof: 'mansard', roofs: SLATE, shutters: WESTERN_SHUTTERS };
@@ -201,6 +204,15 @@ function perimeterLook(rnd: () => number): { walls: readonly string[]; roof: 'hi
     case 'britishIsles': return { walls: ['#9a4a35', '#a85a40', '#c9a77c', '#8e4a3a'], roof: 'hip', roofs: SLATE };
     case 'easternEurope': return { walls: ['#e3c88f', '#e9b8a0', '#cfe0c8', '#f0e3c0', '#c9d9e6', '#e9e2d0'], roof: rnd() < 0.6 ? 'hip' : 'flat', roofs: RED_TILES, tiles: true };
     case 'china': return { walls: ['#d9d6cf', '#c9c1b2', '#e3ddd0'], roof: 'flat', roofs: SLATE };
+    case 'japanKorea': return { walls: JAPAN_WALLS, roof: 'flat', roofs: JAPAN_ROOFS };
+    case 'northAmerica': case 'usNortheast': return { walls: [...BRICK.slice(0, 3), '#9a4a35', '#c9a77c', '#b8805a'], roof: 'flat', roofs: SLATE };
+    case 'sunBelt': return { walls: SUN_STUCCO, roof: rnd() < 0.6 ? 'hip' : 'flat', roofs: SUN_TILES, tiles: true };
+    case 'latinAmerica': return { walls: LATAM_FLATS, roof: rnd() < 0.4 ? 'hip' : 'flat', roofs: SUN_TILES, tiles: true };
+    case 'mena': return { walls: MENA_WALLS, roof: 'flat', roofs: SLATE };
+    case 'southAsia': return { walls: SOUTH_ASIA_PAINT, roof: 'flat', roofs: SLATE };
+    case 'southeastAsia': return { walls: SEA_PAINT.filter((c) => c !== '#7a5236' && c !== '#8c6040'), roof: 'flat', roofs: SLATE };
+    case 'subSaharan': return { walls: AFRICA_WALLS, roof: 'flat', roofs: SLATE };
+    case 'oceania': return { walls: OZ_WEATHERBOARD, roof: rnd() < 0.5 ? 'hip' : 'flat', roofs: ['#8a9096', '#6f767d', '#a8442f', '#5f6a5a'] };
     default: return { walls: GERMAN_RENDER, roof: rnd() < 0.7 ? 'hip' : 'flat', roofs: RED_TILES, tiles: true };
   }
 }
