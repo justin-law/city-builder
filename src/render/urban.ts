@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { Building } from '../world/buildings';
 import { MeshBuilder } from './meshBuilder';
 import { terrainVersion, waterDepth } from '../world/water';
-import { backOf, bareYards, cityLot, groundColour, materialOf } from './lotGround';
+import { backOf, cityLot, groundColour, materialOf } from './lotGround';
 
 /**
  * The ground inside city blocks, behind and between the lots (each lot draws its own: see lotGround.ts). Every city lot, and every
@@ -22,8 +22,8 @@ const key = (i: number, j: number) => (i + 4096) * 8192 + (j + 4096);
 const isYard = (b: Building) => b.kind === 'house';
 /** What a lot asks for inside its block, if anything. */
 export function interiorVote(b: Building): 'garden' | 'service' | null {
-  // (where yards are bare earth, a block of houses is earth inside too: see lotGround.ts yardEarth)
-  if (b.kind === 'house') return bareYards() ? 'garden' : null;
+  // (a block of houses is the ground itself inside: gardens are never drawn, see lotGround.ts materialOf)
+  if (b.kind === 'house') return null;
   return cityLot(b) ? backOf(b) : b.kind === 'warehouse' || b.kind === 'factory' ? 'service' : null;
 }
 /**
@@ -181,7 +181,7 @@ export function buildUrbanGround(g: UrbanGround): THREE.BufferGeometry {
   const kindAt = (x: number, y: number) => g.kinds.get(key(Math.floor(x / URBAN_CELL), Math.floor(y / URBAN_CELL)));
   for (const b of g.lots()) {
     const kind = kindAt(b.ox + b.vx * (b.d + STEP), b.oy + b.vy * (b.d + STEP));
-    if (!kind || !materialOf(kind)) continue; // (gardens are the grass, except where they are bare earth: see yardEarth)
+    if (!kind || !materialOf(kind)) continue; // (gardens are the ground itself: see materialOf)
     strip(b, kind);
   }
   // (nothing behind a house, even where gardens are bare earth: its yard is its own, inside its fence or wall, drawn with the house

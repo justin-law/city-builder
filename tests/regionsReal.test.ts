@@ -6,7 +6,8 @@ import { buildPacked, frontRuns, packs, packSite } from '../src/world/packing';
 import { forceRegion, HOUSE_LOTS, keepsGlobal, REGIONS, styleById, styleKey, type RegionKey } from '../src/world/regions';
 import { World } from '../src/world/world';
 import { heightOf } from '../src/world/sizes';
-import { materialOf, setDryness, yardEarth } from '../src/render/lotGround';
+import { drawLotGround, groundPatches, materialOf, setDryness, yardEarth } from '../src/render/lotGround';
+import { MeshBuilder } from '../src/render/meshBuilder';
 import { interiorVote } from '../src/render/urban';
 import { Streetlights } from '../src/render/streetlights';
 import type { InstancedMesh } from 'three';
@@ -117,7 +118,7 @@ describe('the real-places fixes', () => {
     for (const h of towers) { expect(h).toBeGreaterThanOrEqual(60); expect(h).toBeLessThanOrEqual(90); }
   });
 
-  it('yards and the ground inside blocks are bare earth where nobody keeps a lawn, the bare ground of the land round them: red in West Africa, sand in MENA', () => {
+  it('house compounds are bare earth where nobody keeps a lawn, the bare ground of the land round them: red in West Africa, sand in MENA', () => {
     // (the terrain's bare colour for the place, a touch darker: world/climate.ts bareColour)
     const near = (hex: string | null, to: string) => { const d = [1, 3, 5].map((i) => Math.abs(parseInt(hex!.slice(i, i + 2), 16) - parseInt(to.slice(i, i + 2), 16))); return Math.max(...d) <= 24; };
     const lagos = yardEarth('subSaharan', 0.3, 0.95, 1), nairobi = yardEarth('subSaharan', 0.45, 0.75, 0);
@@ -127,11 +128,26 @@ describe('the real-places fixes', () => {
     expect(near(yardEarth('mena', 0.9, 0.85), SAND_EARTH)).toBe(true);
     expect(near(yardEarth('southAsia', 0.5), DUST_EARTH)).toBe(true); expect(yardEarth('southAsia', 0.2)).toBeNull();
     for (const r of ['nordic', 'britishIsles', 'northAmerica', 'japanKorea']) expect(yardEarth(r, 0.5)).toBeNull();
-    const house = many('house', 1)[0];
-    forceRegion('subSaharan'); setDryness(0.55);
-    expect(materialOf('garden')).toBe(yardEarth('subSaharan', 0.55)); expect(interiorVote(house)).toBe('garden');
-    forceRegion('britishIsles'); setDryness(0.08);
-    expect(materialOf('garden')).toBeNull(); expect(interiorVote(house)).toBeNull();
+    forceRegion(null); setDryness(0);
+  });
+
+  it('gardens behind rowhouses, walk-ups and flats, and the ground inside blocks, are the terrain itself everywhere: nothing drawn over the land', () => {
+    // (they were bare earth in the climate's bare colour in Africa, MENA and dry South Asia: a tan block behind every terrace wherever the
+    // land round it is grass, as the terrain draws most of it even where it is dry)
+    for (const [r, dryness, warmth, flavour] of [['subSaharan', 0.3, 0.95, 1], ['subSaharan', 0.55, 0.8, 0], ['mena', 0.9, 0.85, 0], ['southAsia', 0.6, 0.9, 0], ['britishIsles', 0.08, 0.3, 0]] as const) {
+      forceRegion(r); setDryness(dryness, warmth, flavour);
+      expect(materialOf('garden'), r).toBeNull();
+      expect(interiorVote(many('house', 1)[0]), r).toBeNull();
+      for (const kind of ['rowhouse', 'walkup', 'apartments'] as const) {
+        const b = many(kind, 1)[0];
+        if (!groundPatches(b).some((p) => p.kind === 'garden')) continue;
+        const m = new MeshBuilder();
+        drawLotGround(m, b, false, ['#3f7d2c']);
+        // (no flat patch in the earth's colour: the patches drawn are the frontage, the forecourt and the paving)
+        const drawn = groundPatches(b).filter((p) => materialOf(p.kind)).length;
+        expect(m.n / 18, `${r} ${kind}`).toBeLessThanOrEqual(drawn);
+      }
+    }
     forceRegion(null); setDryness(0);
   });
 

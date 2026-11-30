@@ -13,8 +13,8 @@ import { unpaved } from './toon';
  *
  * - frontage: from the sidewalk to the building line, in the sidewalk's colour, so the street's paving runs up to the walls.
  * - forecourt / plaza: the ground in front of a building set further back (a tower's plaza is brick; nothing else gets a plaza).
- * - garden: behind homes, and in front of those set back. It is the ground itself (lawn or bare earth, in the climate's colour), with
- *   low walls or hedges round it and a planted bed or a tree; where nobody keeps a lawn, the earth (yardEarth).
+ * - garden: behind homes, and in front of those set back. It is the ground itself (the terrain, in the place's own colour), with low
+ *   walls or hedges round it and a planted bed or a tree.
  * - service: the yard behind shops and offices, concrete, or gravel where the climate is dry.
  * - parking: the layout's own paving (Building.paved), drawn as it was.
  */
@@ -46,7 +46,7 @@ export const GROUND_MATERIALS = {
 const KEEP = new Set<string>([GROUND_MATERIALS.brickPaving, GROUND_MATERIALS.gravel, GROUND_MATERIALS.plantedBed, RED_EARTH, SAND_EARTH, DUST_EARTH]);
 
 /**
- * Where yards and the ground inside blocks are bare earth, not lawn (the real-places check, 20 November, from above: Lagos, Aburi,
+ * Where the layouts' own compound yards (a house's paved earth: layouts/regional.ts yardPaved, fencedEarth) are bare earth, not lawn (the real-places check, 20 November, from above: Lagos, Aburi,
  * Soweto, Cairo, Riyadh, Delhi): Sub-Saharan Africa, the Middle East and North Africa, and South Asia where it is dry. Null: lawn, the
  * ground itself.
  *
@@ -84,8 +84,6 @@ export function setDryness(d: number, warmth?: number, flavour = 0): void {
 }
 /** Goes up whenever the lots' ground is drawn differently (see setDryness): part of what a cached lot mesh was built in. */
 export const groundEra = (): number => era;
-/** Are gardens bare earth here (see yardEarth): so the ground inside a block of houses is earth too (urban.ts). */
-export const bareYards = (): boolean => earth !== null;
 export function onGroundEra(f: () => void): void { listeners.push(f); }
 
 /** The material a kind of ground is drawn in (null: the ground itself, nothing drawn). */
@@ -96,7 +94,10 @@ export function materialOf(kind: GroundKind): string | null {
     case 'plaza': return GROUND_MATERIALS.brickPaving;
     case 'service': return dry ? GROUND_MATERIALS.gravel : GROUND_MATERIALS.serviceConcrete;
     case 'parking': return GROUND_MATERIALS.asphalt;
-    case 'garden': return earth;
+    // (the ground itself, everywhere: the land's own colour as the terrain draws it, so a garden always matches the land round it. It was
+    // bare earth in the climate's bare colour where nobody keeps a lawn, which stood out as a brown or tan block behind rowhouses, walk-ups
+    // and flats wherever the land round them is grass, as most of it is even in dry places: toon.ts groundColour)
+    case 'garden': return null;
   }
 }
 /** A material as the vertex colour the lot meshes take (paving greys as they are, the rest marked to keep their own colour). */
@@ -169,7 +170,7 @@ function wall(m: MeshBuilder, b: Building, u0: number, v0: number, u1: number, v
 }
 
 /** Heights of the patches (above the grass and the downtown ground, under the lot's own paving at 0.04). */
-const Y: Record<GroundKind, number> = { frontage: 0.03, forecourt: 0.032, plaza: 0.032, service: 0.025, garden: 0.022, parking: 0.04 }; // (a garden is drawn only where it is bare earth: see yardEarth)
+const Y: Record<GroundKind, number> = { frontage: 0.03, forecourt: 0.032, plaza: 0.032, service: 0.025, garden: 0.022, parking: 0.04 }; // (a garden's patch isn't drawn: see materialOf)
 
 /**
  * Draw a lot's ground (the patches); `full` adds what is only seen up close: walls, hedges and fences round gardens and yards, a planted
