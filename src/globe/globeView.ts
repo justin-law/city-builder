@@ -98,6 +98,12 @@ export interface GlobeOptions {
   landAt?: number;
   /** The player has zoomed all the way in on a place. */
   onLand?: (at: LatLon) => void;
+  /**
+   * Zooming in below `nearBelow`, towards `at` (what is under the pointer or the fingers, else the middle): the place is very likely
+   * where the player is coming down, so its city can be on its way before they get there.
+   */
+  onNear?: (at: LatLon, alt: number) => void;
+  nearBelow?: number;
   /** Below this height the Earth is drawn flat, as the map draws it, coming round to the sphere going up (see globeMath.ts onGlobe). Absent: always round. */
   flatBelow?: number;
   /** Which way is up on screen to begin with, radians clockwise from north: the way the street was facing. */
@@ -555,6 +561,7 @@ export class GlobeView {
       if (held) this.bring(held, m.x, m.y);
       if (factor > 1) this.setAlt(factor);
       this.kick();
+      if (factor < 1) this.nearing(held);
       this.landIfLow();
       return;
     }
@@ -599,7 +606,10 @@ export class GlobeView {
     this.setAlt(factor);
     if (held) this.bring(held, sx, sy);
     this.kick();
-    if (factor < 1) this.landIfLow();
+    if (factor < 1) { this.nearing(held); this.landIfLow(); }
+  }
+  private nearing(focus: Vec3 | null): void {
+    if (this.o.onNear && !this.locked && this.pose.alt < (this.o.nearBelow ?? 0)) this.o.onNear(fromSphere(focus ?? this.pose.dir), this.pose.alt);
   }
   private setAlt(factor: number): void {
     this.pose = { dir: this.pose.dir, alt: Math.max(this.o.landAt ?? MIN_ALT, Math.min(this.overview * 1.5, this.pose.alt * factor)) };

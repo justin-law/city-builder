@@ -37,6 +37,8 @@ const SLOT = 2 ** 26;
 const SLOTS = 28;
 /** How far ahead of the camera to think of surveying, in seconds of its present speed. */
 const AHEAD_SECONDS = 90;
+/** A cell watched stays watched until the view is this far clear of it (the window's metres; a cell starts being watched 2.5 km out). */
+const KEEP_WATCHING = 12000;
 /** How far the camera can be from the window's middle, in the window's metres, before it moves on. */
 export const RECENTRE = 10000;
 
@@ -338,19 +340,24 @@ export class PlaneConnection {
 
   /** Tell the front which cells this window needs (it surveys the untouched ones, and says what each is). */
   private watch(): void {
-    const v = this.lastView, pad = 2500, ids: string[] = [];
+    const v = this.lastView, pad = 2500, ids: string[] = [], was = this.watched;
+    const within = (l: Link, p: number) => { const a = unplace(l.m, { x: v!.x0 - p, y: v!.y0 - p }), b = unplace(l.m, { x: v!.x1 + p, y: v!.y1 + p }), h = l.cell.half; return b.x >= -h && a.x <= h && b.y >= -h && a.y <= h; };
     for (const l of this.links.values()) {
       if (l.leftAt) continue;
-      // (no view yet: the cell it is coming down in)
-      const near = v ? (() => { const a = unplace(l.m, { x: v.x0 - pad, y: v.y0 - pad }), b = unplace(l.m, { x: v.x1 + pad, y: v.y1 + pad }), h = l.cell.half; return b.x >= -h && a.x <= h && b.y >= -h && a.y <= h; })() : l === this.linkAt(this.startAt);
+      // (no view yet: the cell it is coming down in. A cell watched already stays watched until the view is well clear of it: each
+      // time one is watched again the front sends its water again, hundreds of kB for a coast, and on the way down from the globe
+      // a cell beside the city went in and out several times over, holding up the city's own world behind it)
+      const near = v ? within(l, pad) || (was.has(l.id) && within(l, KEEP_WATCHING)) : l === this.linkAt(this.startAt) || was.has(l.id);
       if (near) ids.push(l.id);
     }
+    this.watched = new Set(ids);
     const ahead = v ? this.aheadOf(v, ids) : [], key = `${ids.join()}|${ahead.join()}`;
     if (key === this.watching) return;
     this.watching = key;
     this.line.send({ type: 'cells', ids, ahead });
   }
   private watching: string | null = null;
+  private watched = new Set<string>();
   /** Where the camera was and when, and how fast it is going, in plane metres a second. */
   private moving = { at: null as { x: number; y: number; t: number } | null, vx: 0, vy: 0 };
   /**

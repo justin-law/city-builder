@@ -15,6 +15,21 @@ const STREET_FROM = 1.25;
 const SEAMLESS_MS = 180;
 /** Zooming back in on the Earth hands over this far inside where zooming out did. */
 const HANDBACK = 0.97;
+/**
+ * Zooming in below this many times the handover height, the place under the pointer is sent for (see `nearing`): low enough that
+ * it is a place being zoomed into, not a look round. Higher, up to DOT_BELOW times, only a named place's dot being zoomed into is
+ * (one within DOT_REACH of the screen's half height of the pointer): a city asleep takes seconds to wake, so the earlier the better.
+ */
+const NEAR_BELOW = 8;
+const DOT_BELOW = 30;
+const DOT_REACH = 0.1;
+/** The place being zoomed into is sent for again only once it has moved this far (km), and no more often than this (ms). */
+const NEAR_AGAIN_KM = 15;
+const NEAR_EVERY_MS = 250;
+const kmApart = (a: LatLon, b: LatLon) => {
+  const r = Math.PI / 180, x = (b.lon - a.lon) * r * Math.cos(((a.lat + b.lat) / 2) * r), y = (b.lat - a.lat) * r;
+  return Math.hypot(x, y) * 6371;
+};
 /** How long a globe is kept, hidden, for the next time out (ms): a phone gives its memory back sooner. */
 const PARK_MS = () => (matchMedia('(pointer: coarse)').matches ? 2 * 60_000 : 10 * 60_000);
 /** How long the list of cities is good for, going out again (ms). */
@@ -79,6 +94,8 @@ export class GlobeScreen {
   };
   private back: (() => void) | null = null;
   private zoomedIn: ((at: LatLon) => void) | null = null;
+  /** Zooming in, low over a place (GlobeView's onNear): its city is sent for on the way down. */
+  private nearing: ((at: LatLon, alt: number) => void) | null = null;
 
   /**
    * The globe from the last time out, hidden but kept (its drawing context, compiled shaders and pictures), so the next time
@@ -224,7 +241,7 @@ export class GlobeScreen {
       const handover = this.hooks.handover ?? 30000, landAt = GlobeView.altFor(handover * HANDBACK);
       start = face ? Math.max(landAt, GlobeView.altFor(face.halfHeight)) : HOVER;
       // (flat, as the map is, as far up as the map goes: the handover changes nothing on screen)
-      view = this.build(list, center, start, was?.id, this.hooks.land && face ? { heading: face.heading, landAt, flatBelow: GlobeView.altFor(handover), onLand: (at) => this.zoomedIn?.(at), tiles: this.hooks.tiles } : {}, true);
+      view = this.build(list, center, start, was?.id, this.hooks.land && face ? { heading: face.heading, landAt, flatBelow: GlobeView.altFor(handover), onLand: (at) => this.zoomedIn?.(at), nearBelow: landAt * DOT_BELOW, onNear: (at, alt) => this.nearing?.(at, alt), tiles: this.hooks.tiles } : {}, true);
       await view.ready;
       await view.tilesIn(600);
     } catch (err) {
@@ -289,6 +306,27 @@ export class GlobeScreen {
     };
     // (down at the same scale, in the same place: only the picture changes)
     this.zoomedIn = (at) => void comeDown(at, (this.hooks.handover ?? 30000) * HANDBACK);
+    // Zooming in, low over a place: the street goes under it now, so that its city (woken, if it was asleep, and sent) is on its
+    // way while the globe is still coming down, and not only asked for when the map takes over. (It used to be: the land showed
+    // bare for seconds before the roads and buildings came.) Again only if the place being zoomed into moves on.
+    let aimed: { at: LatLon; t: number } | null = null;
+    const handHalf = (this.hooks.handover ?? 30000) * HANDBACK, handAlt = GlobeView.altFor(handHalf);
+    this.nearing = (focus, alt) => {
+      if (this.busy || !this.hooks.aim) return;
+      let at: LatLon | null = focus;
+      if (alt > handAlt * NEAR_BELOW) {
+        // (higher up, only a named place being zoomed into: the nearest dot to the pointer, if it is near enough)
+        const reach = ((handHalf * alt) / handAlt / 1000) * DOT_REACH;
+        let best = reach;
+        at = null;
+        for (const c of list.cities) { const d = kmApart(focus, c.at); if (d < best) { best = d; at = c.at; } }
+      }
+      const now = performance.now();
+      if (!at || (aimed && (now - aimed.t < NEAR_EVERY_MS || kmApart(aimed.at, at) < NEAR_AGAIN_KM))) return;
+      aimed = { at, t: now };
+      this.hooks.aim(at, handHalf, view.facing);
+      this.aiming = true;
+    };
     this.back = () => void backHome();
     close?.addEventListener('click', this.back);
     if (this.hooks.land) this.descend = (to, halfHeight, then) => void comeDown(to, halfHeight).then(then);
@@ -338,7 +376,7 @@ export class GlobeScreen {
     this.parkable = false;
     this.view = null;
     this.host = null;
-    this.pick = this.back = this.zoomedIn = this.descend = null;
+    this.pick = this.back = this.zoomedIn = this.descend = this.nearing = null;
     this.aiming = false;
     this.covering = false;
     document.getElementById('boot')?.classList.remove('over-globe');
