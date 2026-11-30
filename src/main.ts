@@ -1623,6 +1623,7 @@ function frameBody(now: number) {
     if (!view.street && baseMap.frame(view.groundBounds(), view.metresPerPixel, pl.window, Math.min(2, window.devicePixelRatio || 1))) view.invalidate();
     if (realMap!.group.visible !== farOut) { realMap!.group.visible = farOut; view.invalidate(); }
     if (farOut && realMap!.frame(view.groundBounds(), view.metresPerPixel, pl.window, Math.min(2, window.devicePixelRatio || 1), THREE.MathUtils.smoothstep(view.zoom, IN_FROM, IN_AT))) view.invalidate();
+    if (!farOut && realMap!.off()) view.invalidate();
     if (!view.street && farRoads!.frame(view.groundBounds(), view.zoom, view.metresPerPixel, pl.window)) view.invalidate();
   }
   const far = view.metresPerPixel / detailK > 5; // (lane lines and ground shadows are under a pixel: fewer draws over a big map)

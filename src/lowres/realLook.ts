@@ -111,10 +111,26 @@ export class RealMap {
     }
     for (const h of this.held.values()) if (h.used !== this.clock && h.mesh?.visible) { h.mesh.visible = false; changed = true; }
     this.trim(cx, (y0 + y1) / 2);
-    const boxes = waterBoxes([...this.held.values()].filter((h) => h.mesh).map((h) => h.e)), key = JSON.stringify(boxes);
-    if (key !== this.boxes) { this.boxes = key; this.onBoxes?.(boxes); changed = true; }
+    // (only the pictures drawn now: a picture held but not drawn leaves the tiles' water where it is, or that cell is a square of land)
+    if (this.tell(waterBoxes([...this.held.values()].filter((h) => h.mesh?.visible).map((h) => h.e)))) changed = true;
     if (this.fresh) { this.fresh = false; changed = true; }
     return changed;
+  }
+
+  /**
+   * Each frame while the map doesn't show the pictures (zoomed in from far off): none is drawn, so the tiles keep all their water. They used
+   * to go on leaving it out where the pictures had last been, and an atoll's cell, all sea, showed as a square of grass. True if that changed.
+   */
+  off(): boolean {
+    return this.tell([]);
+  }
+
+  private tell(boxes: { x0: number; y0: number; x1: number; y1: number }[]): boolean {
+    const key = JSON.stringify(boxes);
+    if (key === this.boxes) return false;
+    this.boxes = key;
+    this.onBoxes?.(boxes);
+    return true;
   }
 
   private get(e: CellEntry): Held {
