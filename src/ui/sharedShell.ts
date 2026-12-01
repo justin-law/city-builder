@@ -397,7 +397,8 @@ export class SharedShell {
 
     $('.sw-build').addEventListener('click', () => this.toggleSheet());
     this.sheet.addEventListener('click', (e) => this.sheetClick(e));
-    $('.sw-done').addEventListener('click', () => this.putDown());
+    // (a transit line under way with two stops or more opens first, as Finish would: Done never throws the stops away)
+    $('.sw-done').addEventListener('click', () => { d.tools.finishLine(); this.putDown(); });
     $('.sw-finish').addEventListener('click', () => d.tools.finishLine());
     // (the Connect tool builds when asked: there is no Enter key on a phone)
     const connectBtn = $<HTMLButtonElement>('.sw-connect');
