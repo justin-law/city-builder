@@ -332,8 +332,8 @@ describe('stopping and starting again', () => {
     const g = (await (await fetch(`${api}/api/guest`, { method: 'POST', body: '{}' })).json()) as { token: string };
 
     const one = new Browser(front.port, g.token, 'aville');
-    await one.wait('world');
-    expect(a.state).toBe('ready');
+    await one.wait('world'); // (sent as it wakes, before its simulation is built and it says it is ready)
+    await until(() => a.state === 'ready');
     expect(b.state).toBe('asleep'); // (the other stays out of it)
     expect((await one.command(road(300, 300))).ok).toBe(true);
     // Someone is there: it stays up however long the wait.

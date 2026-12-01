@@ -55,15 +55,28 @@ describe('waking a city', () => {
     expect(city.state).toBe('asleep');
   });
 
-  it('wakes for a player who has said who they are, and welcomes them once it is up', async () => {
+  it('wakes for a player who has said who they are, and sends them the city before its simulation is built', async () => {
     const city = front.shards.get('sleepy')!;
     const g = (await (await fetch(`${api}/api/guest`, { method: 'POST', body: '{}' })).json()) as { token: string };
     const ws = socket({ type: 'hello', token: g.token });
-    const welcome = new Promise<void>((r) => ws.on('message', (d, bin) => { if (!bin && JSON.parse(String(d)).type === 'welcome') r(); }));
+    ws.on('open', () => ws.send(JSON.stringify({ type: 'view', x0: -500, x1: 500, y0: -500, y1: 500 })));
+    const seen: string[] = [];
+    const world = new Promise<{ full?: boolean; net?: unknown }>((r) => ws.on('message', (d, bin) => {
+      if (bin) return;
+      const m = JSON.parse(String(d)) as { type: string; full?: boolean; net?: unknown };
+      seen.push(m.type);
+      if (m.type === 'world') r(m);
+    }));
     await opened(ws);
     await pause(100);
     expect(['loading', 'ready']).toContain(city.state);
-    await welcome;
+    // (the roads and buildings go as soon as the save is loaded: the simulation is rebuilt after, and the city is ready after that)
+    const w = await world;
+    expect(seen.indexOf('welcome')).toBeGreaterThanOrEqual(0);
+    expect(seen.indexOf('welcome')).toBeLessThan(seen.indexOf('world'));
+    expect(w.full).toBe(true);
+    expect(w.net).toBeTruthy();
+    for (let k = 0; k < 200 && city.state !== 'ready'; k++) await pause(50);
     expect(city.state).toBe('ready');
   }, 60000);
 });

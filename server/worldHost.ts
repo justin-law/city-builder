@@ -517,6 +517,11 @@ export function createWorldHost(o: HostOptions) {
    */
   let netVersionTold = world.net.version;
   const netDeltas = new Map<number, NetDelta>();
+  /**
+   * Waking, between prime() and warm(): the roads and buildings can be sent, but there is no simulation yet, so a tick only sends
+   * what is left of the buildings round each view.
+   */
+  let cold = false;
 
   /** Push the world into the simulation and out to the players. */
   function sync(): void {
@@ -769,6 +774,8 @@ export function createWorldHost(o: HostOptions) {
     return out;
   }
   function tickBody(): void {
+    // (still waking: no simulation yet, but the buildings round each view that didn't fit in one message go on going out)
+    if (cold) { if (!SEND_ALL && ticks++ % BATCH_TICKS === 0) for (const c of clients) if (c.more && c.view && c.ws.bufferedAmount <= BACKED_UP) sendWorld(c); return; }
     if (changed && performance.now() >= syncAt) {
       const t = performance.now();
       sync();
@@ -1539,10 +1546,26 @@ export function createWorldHost(o: HostOptions) {
     },
     connect, message, disconnect, upgraded, merge, prepare, commit, abort, undoEdit, reconcile, adopt: (p: CellPieces) => { const n = adoptPieces(world, p); if (n) { world.commit(); save(); } return n; }, save: saveNow, saveFile: admin.saveFile, state: admin.state, moderation: admin.moderation, act: admin.act, debug: debugReport,
     /**
-     * The first rebuild of the simulation, and its first step, before anyone is let in (shardWorker.ts, before it says it is
-     * ready): on New York they take four or five seconds, which in the first tick froze everyone who had just joined.
+     * What a player is sent, ready before the simulation is (shardWorker.ts, as it wakes): the buildings by chunk and the roads as
+     * they stand. Players let in now are sent the city at once; the first rebuild (warm) then tells them only the junctions.
+     */
+    prime(): void {
+      cold = true;
+      indexBuildings();
+      const snap = world.net.snapshot();
+      netIndex = indexSnapshot(snap);
+      netCheckNow = netCheck(snap);
+      netVersionTold = world.net.version;
+    },
+    /** How many players are in but haven't yet said where they are looking. */
+    unlooked: () => [...clients].filter((c) => !c.view).length,
+    /**
+     * The first rebuild of the simulation, and its first step, before the city says it is ready (shardWorker.ts): on New York
+     * they take four or five seconds, which in the first tick froze everyone who had just joined. On a big city it can be tens of
+     * seconds (r3_c200, 476k vehicles, 41 s on 2026-12-01), which is why the players already waiting are sent the city first (prime).
      */
     warm(): number {
+      cold = false;
       const t0 = performance.now();
       if (changed) { sync(); syncTime.ms = performance.now() - t0; syncTime.count++; syncAt = performance.now(); }
       sim.step(SIM_DT);

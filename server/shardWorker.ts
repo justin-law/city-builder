@@ -71,6 +71,9 @@ const host = createWorldHost({
 });
 step('world loaded');
 
+/** The longest a waking city waits for the players already in to say where they are looking, before building its simulation. */
+const LET_IN_MS = 1000;
+
 /** Over this many characters, a message to a player goes to the front as bytes (see Socket.send). */
 const BIG_TEXT = 64 * 1024, utf8 = new TextEncoder();
 
@@ -132,9 +135,18 @@ function answer(what: string, arg: unknown): unknown {
   throw new Error(`No such call: ${what}`);
 }
 
-port.on('message', (m: ToWorker) => {
+/**
+ * While the city wakes (between host.prime and host.warm) players come in, say where they are looking and leave, but anything else
+ * (an edit, a question from City Hall, a stop) waits here for the simulation, and is handled in order once it is built.
+ */
+let held: ToWorker[] | null = null;
+const handle = (m: ToWorker) => {
   // (whatever goes wrong with one message, the city carries on: an error thrown here would end the thread, and every player in it)
   try { onMessage(m); } catch (e) { console.error(`A ${m.t} message from the front failed:`, e); }
+};
+port.on('message', (m: ToWorker) => {
+  if (held && !(m.t === 'connect' || m.t === 'gone' || m.t === 'slow' || (m.t === 'msg' && m.m.type === 'view'))) { held.push(m); return; }
+  handle(m);
 });
 
 function onMessage(m: ToWorker): void {
@@ -186,9 +198,21 @@ if (fs.existsSync(waiting)) {
   fs.rmSync(path.dirname(waiting), { recursive: true, force: true });
 }
 
+// The players who asked for this city while it loaded are waiting in the port, each with where they are looking: let them in
+// now, and send them its roads and buildings, before the simulation is rebuilt (on a big city that takes tens of seconds, and
+// they used to see bare ground all that time). The city isn't ready yet, so the front sends it nothing else meanwhile.
+host.prime();
+held = [];
+const letInFrom = performance.now();
+while (performance.now() - letInFrom < LET_IN_MS) {
+  await new Promise((r) => setTimeout(r, 20));
+  if (!host.unlooked()) break;
+}
+step(`players let in (${players.size})`);
 // (the first rebuild here, while the city is still loading: see WorldHost.warm)
 const warmMs = host.warm();
 console.log(`Simulation ready in ${Math.round(warmMs)} ms`);
+{ const waited = held; held = null; for (const m of waited) handle(m); }
 step('simulation ready');
 // (and, for the first minute, a line each time the heap has grown by half again: what follows the start, the growth missed
 // while asleep made up and the rebuilds it brings, is where New York ran out)
