@@ -1,33 +1,103 @@
 # One More Lane
 
-A browser city builder about car-centric sprawl, where every car is a real
-driver going from one parking space to another, and "just one more lane"
-always fixes traffic. For a while.
+**A multiplayer city builder on a map of the whole Earth, where every car is a real driver and "just one more lane" always fixes traffic. For a while.**
 
-Online it is one shared world: one map built by everyone, never reset, with no
-land to own and no money ([SHARED WORLD](docs/SHARED_WORLD.md)). Playing alone
-with every tool (a sandbox city, a career, a blank map, the Region with its
-plots, tiers and money) is Advanced mode, at `/advanced`.
+Everyone builds on one persistent shared world that never resets. Draw streets, avenues and highways, zone them, and the city grows
+by itself: homes, shops, offices and towers go up, and thousands of simulated drivers commute, run errands, look for parking and jam
+the roads you gave them. Name your town, grow it into a metro, run buses, trams and subways, and watch it from street level or from
+orbit. It runs in the browser (desktop and phone), with no install.
 
-Design docs: [DESIGN](docs/DESIGN.md) · [ARCHITECTURE](docs/ARCHITECTURE.md) ·
-[TRAFFIC](docs/TRAFFIC.md) · [ART STYLE](docs/ART_STYLE.md) · [ONLINE](docs/ONLINE.md) · [SHARED WORLD](docs/SHARED_WORLD.md)
+### ▶ [Play it live](https://city-builder-production-ec35.up.railway.app)
 
-What's next: [ROADMAP](docs/ROADMAP.md) · Known problems: [BUGS](docs/BUGS.md)
+New players start at once as a guest on empty land of their own; making an account keeps what you built.
+
+## Screenshots
+
+All taken on the live server.
+
+![Midtown New York, a dense grid of towers and blocks](docs/screenshots/new-york.jpg)
+*New York: downtown grown from zoned streets, with towers clustering where the city is busiest.*
+
+![Brooklyn across the East River from Lower Manhattan, with bridges and a park](docs/screenshots/brooklyn.jpg)
+*Brooklyn and Williamsburg across the East River from Downtown Manhattan: thousands of rowhouse lots, bridges and highways.*
+
+![Hong Kong island's waterfront skyline with Kowloon across the harbour](docs/screenshots/hong-kong.jpg)
+*Hong Kong and Kowloon: tower districts on real coastlines, with a highway interchange on the waterfront.*
+
+![The globe with player-named cities marked](docs/screenshots/globe.jpg)
+*Zoom out and the map becomes the globe, with every player-named city on it; zoom back in anywhere to build.*
+
+![The Build menu open over New York](docs/screenshots/build-menu.jpg)
+*The Build menu: start with a street and some zones, then on to transit, services, utilities, leisure and hand-placed buildings.*
+
+## What's in it
+
+**The shared world** ([docs/SHARED_WORLD.md](docs/SHARED_WORLD.md))
+
+- One map of the whole Earth, at real scale, built by everyone and never reset. Land, coastlines, rivers and ground colour come from
+  open map data (OpenStreetMap, Overture Maps, ESA WorldCover), surveyed on demand as players reach new places.
+- Seamless zoom from street level out to the globe and back; Street View walks the streets at eye level.
+- No land to own and no money: you build on empty land and can change only your own work. Name a town, and once it grows into an
+  urban area its metro is kept for its owners. Friend groups build together.
+- A leaderboard of towns by population and built-up area, a place search, and shareable links to any spot (`/@lat,lon,zoom`).
+- Moderation through an admin page (City Hall): reports, bans, rollbacks and in-game feedback.
+
+**The simulation**
+
+- Free-form Bézier roads: streets, avenues, stroads, highways (two one-way carriageways) and ramps; automatic junctions where roads
+  cross at the same height, overpasses, tunnels and bridges in six styles where they don't.
+- A lane graph with turn rules, merges and diverges; junctions with priority and gap acceptance, actuated signals, all-way stops and
+  roundabouts; interchange templates (diamond, parclo, cloverleaf, trumpet, stack) and hand-drawn ramps.
+- Individual drivers with daily schedules (commute, lunch, errands, evening trips), A* routing on live travel times, IDM
+  car-following, MOBIL lane changes, parking-to-parking trips, circling when a lot is full, and induced demand.
+- Zoning on road frontage (homes, shops and offices at three densities, downtown towers, industry, farms); developers build where
+  there is demand, with building styles that follow the region of the world they are in.
+- Transit: buses, trams on their own rails, subways and railways, with per-trip mode choice (parking scarcity is what makes people
+  ride). Freight: mines, farms and logging camps supply factories, factories supply warehouses, trucks stock the shops; ports, rail
+  yards and airports trade with the rest of the world.
+- Living conditions: pollution on the wind, desirability, three income bands, and services (police, fire, hospitals, schools, parks)
+  that wealthier households expect nearby.
+
+**Advanced mode** (single player, at [`/advanced`](https://city-builder-production-ec35.up.railway.app/advanced)) keeps every tool
+offline: a sandbox city, a Master Builder career with eminent domain and an end-of-career verdict, a blank map, New York, and The
+Region with plots, tiers and money. Saves go to the browser or to a file.
+
+## How it's built
+
+| Part | Choice |
+|---|---|
+| Language | TypeScript throughout, client and server |
+| Rendering | Three.js: instanced cars with GPU interpolation, roads and lots drawn as chunks so an edit rebuilds only what it touches, a globe that hands over to the map at the same scale |
+| Simulation | Pure TypeScript, run in a Web Worker in single player and on the server online |
+| Server | Node.js with `ws`: one front process for accounts, places and the world map, and a worker thread per city (`server/`) |
+| Map data | Overture Maps water read with DuckDB, OpenStreetMap/Overpass as a fallback, a real-places gazetteer for search |
+| Build and tests | Vite, Vitest (280+ test files), `tsc` type checking |
+| Hosting | Docker on Railway, redeployed from `main`, with the world saved on a persistent volume |
+
+More: [DESIGN](docs/DESIGN.md) · [ARCHITECTURE](docs/ARCHITECTURE.md) · [TRAFFIC](docs/TRAFFIC.md) · [ART STYLE](docs/ART_STYLE.md) ·
+[ONLINE](docs/ONLINE.md) · [SHARED WORLD](docs/SHARED_WORLD.md) · [SEAMLESS](docs/SEAMLESS.md) · [ROADMAP](docs/ROADMAP.md) · [BUGS](docs/BUGS.md)
+
+## Run it locally
+
+Needs Node.js 24 (what the Docker image uses).
 
 ```bash
 npm install
-npm run dev      # the game alone, at http://localhost:5181
-npm test
-npm run build
-npm start        # the online server (and the built game) at http://localhost:8787
-npm run compare  # Sprawlville and Model City side by side, after a game day each
+npm run dev        # the game alone (Advanced mode) at http://localhost:5181
+npm start          # the online server, serving the built game, at http://localhost:8787 (run npm run build first)
+npm test           # the test suite (Vitest)
+npm run typecheck  # tsc --noEmit
+npm run build      # type check, then build the game into dist/
+npm run compare    # Sprawlville and Model City side by side, after a game day each
 ```
 
-Online play, the server and deploying it: [docs/ONLINE.md](docs/ONLINE.md).
+Online play, the server's settings and deploying it: [docs/ONLINE.md](docs/ONLINE.md). The server keeps its world in `DATA_DIR`
+(default `./data`); the admin page needs `ADMIN_KEY` set in the environment.
 
 ## Controls
 
-These are Advanced mode's; the shared world's screen is described in [docs/SHARED_WORLD.md](docs/SHARED_WORLD.md).
+<details>
+<summary>Advanced mode's keyboard and mouse controls (the shared world's screen is described in docs/SHARED_WORLD.md)</summary>
 
 | Action | Input |
 |---|---|
@@ -65,64 +135,7 @@ These are Advanced mode's; the shared world's screen is described in [docs/SHARE
 | Map of the region | Bottom right (the map button on a phone): click to go there |
 | Pause | Space |
 
-## What's in the game so far (roadmap V0–V26)
-
-- Free-form Bézier roads: street, avenue, stroad, highway (drawn as two
-  one-way carriageways) and ramps; automatic junctions where roads cross at
-  the same height, overpasses where they don't; viaducts with pillars.
-- Lane graph with turn rules, merges and diverges, and conflict detection.
-- Individual drivers with daily schedules (commute, lunch, errands, evening
-  trips), A* routing on live travel times, IDM car-following, lane choice and
-  lane changes, first-come junction control, parking-to-parking trips,
-  circling when a lot is full, and induced demand.
-- Junction control: priority by road class with gap acceptance, actuated
-  traffic signals (drawn as signal heads that change colour), all-way stops,
-  and one-lane roundabouts. The junction inspector shows control, average
-  wait and queue.
-- Interchange templates: diamond, parclo, cloverleaf, trumpet (for a road
-  ending at a highway) and a four-level stack (highway × highway). They fit
-  themselves to the crossing, preview their cost and the buildings in the way,
-  and take those buildings by eminent domain. The demo town uses diamonds.
-- Economy and growth: taxes from real visits and distance driven, upkeep
-  for every lane, buyouts, debt limit, approval (commuters, neighbourhoods,
-  business), a city that sprawls on its own, and corporate deals that
-  demand one more lane.
-- Master Builder career: Old Harbor, a pre-war city with no expressways;
-  eminent domain for every road; political capital, ribbon cuttings,
-  protests, federal aid, tolls and an end-of-career verdict.
-- Transit and driver behaviour: bus lines with real buses in traffic and
-  per-trip mode choice (parking scarcity is what makes people ride), MOBIL
-  overtaking, Burger Barn drive-through queues that spill onto the road,
-  fuel and gas stops.
-- Scale and persistence: 20k+ drivers within the simulation budget, vehicle
-  level of detail, save games in the browser and as files.
-- Downtowns: six tower styles (stepped, slab, twin, spire, Art Deco, glass
-  box) with rooftop detail and heights that grow with the city, mid-rise
-  apartments, and growth that clusters towers around downtown. Sprawlville
-  has an uptown east of the interchange.
-- Small shops in five forms (shop rows, shops with flats above, a corner cafe
-  with a patio, a neighbourhood market, standalone stores) and small offices
-  in four (a brick professional building, a glass low-rise, houses turned
-  into practices, a walk-in clinic), for streets as well as avenues.
-- Zoning: six zones painted on road frontage (three residential densities,
-  commercial, office, industrial); the city decides what to build there.
-  Every zone works on any road, a quiet street included.
-- Industry and freight: warehouses and factories with loading docks, and
-  trucks that run deliveries from them all day.
-- The Region: a 10 km map with a downtown already standing, divided into
-  500 m plots. Claim land with influence (earned by playing); zoning is
-  limited by distance from downtown; the main avenues and the highway are
-  shared.
-- Living conditions: pollution carried by the wind, a desirability score for
-  every home, three income bands that pay different taxes, and power, water
-  and waste plants the region has to keep up with.
-- Online: one server simulates one persistent world, which everyone builds
-  together: the shared world, with no plots or money.
-- A soft low-poly look with ground shadows, and an interface in the same
-  colours.
-- Simulation in a Web Worker (or on the server); cars drawn in one instanced
-  call with GPU interpolation; roads and lots drawn as 500 m chunks, so an
-  edit rebuilds only what it touches.
+</details>
 
 ## Performance (as measured during development, on one desktop PC)
 
