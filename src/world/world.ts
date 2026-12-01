@@ -267,7 +267,7 @@ export class World {
       // (a tunnel may come up where it starts, from a road; where it ends it stays down until a road is drawn from there)
       for (let k = 0; k < ts.length - 1; k++) this.net.addRoad(subCurve(c, ts[k], ts[k + 1]), type, tunnel ? lv : p.at(ds[k]), lanes, { ...netOpts, levelEnd: tunnel ? lv : p.at(ds[k + 1]), underEnd: tunnel, underStart: tunnel && this.tunnelStaysDown });
       // (ending, or crossing another, a few metres off a road's end: one T junction, not a gap or a stub)
-      if (!tunnel && !deck) tieEnds(this.net, type, before, nodesBefore);
+      if (!tunnel && !deck) tieEnds(this.net, type, before, nodesBefore, this.mayChangeRoad ?? undefined);
       // (and any piece a few metres long round it, an older version's or left just now, is tidied away: see MIN_SEG)
       if (!tunnel && !deck && atGrade(type)) {
         const fresh = [...this.net.segs.values()].filter((s) => !before.has(s.id)), at = new Set(fresh.flatMap((s) => [s.a, s.b]));
@@ -329,6 +329,13 @@ export class World {
   tunnelStaysDown = false;
   /** The shared world's metros, which only their owners build in (metroLock.ts): set by the server. */
   metroLock: MetroLock | null = null;
+  /** While a player builds a road in the shared world: the roads that were there which it may change to tidy round it (see tieEnds). */
+  mayChangeRoad: ((s: RSeg) => boolean) | null = null;
+  /**
+   * Whose work stands just over this cell's borders (in this world's metres), while an edit the front sent is tried: the metro check counts
+   * it with the work here (shared.ts workNear). Empty otherwise.
+   */
+  borderWork: { x: number; y: number; owner: string }[] = [];
 
   addStacked(c: Cubic, type: RoadTypeId, level: number, decks: number, bridge: BridgeChoice = 'auto', single = false, lanes = ROAD_TYPES[type].lanes): number[] {
     if (decks <= 1) return this.addRoad(c, type, level, bridge, single, undefined, lanes);
@@ -849,11 +856,11 @@ export class World {
    * then two-way again. The whole road from junction to junction changes together. Returns what
    * happened (and how to put it back), or an error.
    */
-  cycleOneWay(segId: number): { text: string; undo: () => string | null } | { error: string } {
+  cycleOneWay(segId: number, keep?: (s: RSeg) => boolean): { text: string; undo: () => string | null } | { error: string } {
     const net = this.net, s = net.segs.get(segId);
     if (!s) return { error: 'Click a road.' };
     if (ROAD_TYPES[s.type].oneWay) return { error: 'Highways, ramps and roundabouts are one-way already.' };
-    const stretch = net.stretch(segId), next = !s.oneWay ? 1 : s.oneWay === 1 ? -1 : undefined;
+    const stretch = net.stretch(segId, keep), next = !s.oneWay ? 1 : s.oneWay === 1 ? -1 : undefined;
     if (next) {
       const first = stretch[0], last = stretch[stretch.length - 1];
       const ends = [first.flip ? first.seg.b : first.seg.a, last.flip ? last.seg.a : last.seg.b];

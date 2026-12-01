@@ -60,6 +60,7 @@ import { centreOf, type Building, type BuildingKind } from '../src/world/buildin
 import { ZONING_RULES } from '../src/world/rules';
 import { ONLINE_UNLOCKS } from '../src/world/unlocks';
 import { buildingOwner, DabBudget, homeHappiness, lineAt, plantInfo, lineInfo, markHandPlaced, mayClearBuilding, mayClearRoad, ownsBuilding, ownWork } from '../src/online/shared';
+import { workIn, type WorkPoint } from '../src/world/ownWork';
 import { creditOf, playerStats, topStats, type PlayerStat } from '../src/online/playerStats';
 import { Photos } from './photos';
 import { serverLog } from './admin';
@@ -265,6 +266,8 @@ export function createWorldHost(o: HostOptions) {
   const moderation = o.moderation;
   /** The shared world's photos (photos.ts): pinned where they were taken, on everyone's Photos layer. */
   const photos = new Photos(DATA);
+  // (and the photos of guests who joined accounts while this world was asleep)
+  photos.moveOwners(new Map(o.merged ?? []), new Map(o.currentNames ?? []));
   // Worlds saved before roads were cut at plot borders: cut them now, and clear zoning that had spilled
   // onto frontage nobody holds (a long shared avenue used to be zoned as one piece). Not in the shared world,
   // where nobody holds land and all zoning is wanted.
@@ -1430,9 +1433,14 @@ export function createWorldHost(o: HostOptions) {
    * Try this world's piece of an edit. It stands on this world's roads from here, as nothing is sent or simulated until it is
    * settled: commit tells everyone, abort takes it back. One at a time (the front holds a lock per cell).
    */
-  function prepare(who: { id: string; guest: boolean; name: string }, cmd: Command, ends: V2[] = []): { ok: boolean; text: string; /** it can be taken back (undoEdit), once it stands */ undo?: boolean; /** a line opened: its name and colour, for the other cells' pieces of it */ line?: LineLabel } {
+  function prepare(who: { id: string; guest: boolean; name: string }, cmd: Command, ends: V2[] = [], work: WorkPoint[] = []): { ok: boolean; text: string; /** it can be taken back (undoEdit), once it stands */ undo?: boolean; /** a line opened: its name and colour, for the other cells' pieces of it */ line?: LineLabel } {
     names.set(who.id, who.name);
-    const told: FromServer[] = [], tried = attempt(who, cmd, 0, (m) => told.push(m));
+    // (`work`: whose work stands just over this cell's borders, from the cells next door (front.ts borderWork), in this cell's metres. A
+    // player's own street across a border is theirs to build round in a metro as much as one on this side: docs/permissions-audit.md 6)
+    world.borderWork = Array.isArray(work) ? work : [];
+    const told: FromServer[] = [];
+    let tried: Tried | null;
+    try { tried = attempt(who, cmd, 0, (m) => told.push(m)); } finally { world.borderWork = []; }
     if (!tried) { const r = told.find((m) => m.type === 'result'); return { ok: false, text: r?.type === 'result' ? r.text : 'That did not work.' }; }
     if (!tried.r.ok) { roadsLeftChanged(); return { ok: false, text: tried.r.text }; }
     held = { who, tried, ends };
@@ -1508,6 +1516,8 @@ export function createWorldHost(o: HostOptions) {
     const credited = new Set<number>();
     for (const b of world.buildings.values()) if (buildingOwner(world, b) === from) credited.add(b.id);
     const moved = mergeOwners(world, new Map([[from, to]]));
+    // (their photos too: a photo is taken down only by whoever posted it, docs/permissions-audit.md 5)
+    if (photos.moveOwners(new Map([[from, to]]), new Map([[to, name]]))) all({ type: 'photos', all: photos.all() });
     undos.delete(from);
     names.set(to, name);
     if (mergedCount(moved)) {
@@ -1544,6 +1554,8 @@ export function createWorldHost(o: HostOptions) {
     players: () => [...names.keys()],
     /** How many people live round each named place near this world (world/settlements.ts). */
     census: (pts: { id: string; x: number; y: number }[], reach: number) => countPeople(world.buildings.values(), pts, reach),
+    /** Whose work is near these points (this cell's metres): asked by the front for an edit just over the border, in the cell next door. */
+    work: (pts: V2[]) => (Array.isArray(pts) && pts.length ? workIn(world, null, pts.slice(0, 2000)) : []),
     /**
      * This world's towns (world/places.ts), once a game day, or sooner if the pins near it have changed or it is asked to. Null: as last time.
      * `half`: the world's own, as the front knows it.

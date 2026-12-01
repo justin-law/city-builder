@@ -109,13 +109,16 @@ describe('rebuilding a bridge in the shared world', () => {
     expect(run(w, 'ann', { t: 'restyle', seg: dry.id, style: 'arch' }).text).toMatch(/No bridge/);
   });
 
-  it('refuses a crossing that is partly someone else\'s', () => {
+  it('rebuilds only your part of a crossing that is partly someone else\'s, and none of it for anyone else', () => {
+    // (it used to refuse the whole of your own bridge: docs/permissions-audit.md 16)
     const w = sharedWorld();
     run(w, 'ann', STROKE);
     const [a, b] = decks(w);
     b.owner = 'bob';
-    expect(run(w, 'ann', { t: 'restyle', seg: a.id, style: 'arch' }).ok).toBe(false);
-    expect(a.bridge).toBe('truss');
+    expect(run(w, 'ann', { t: 'restyle', seg: a.id, style: 'arch' }).ok).toBe(true);
+    expect(a.bridge).toBe('arch');
+    expect(b.bridge).toBe('truss');
+    expect(run(w, 'carol', { t: 'restyle', seg: b.id, style: 'arch' }).ok).toBe(false);
   });
 
   it('charges energy', () => {

@@ -18,7 +18,9 @@ import type { Command } from '../src/online/commands';
 import type { FromServer, GroupInfo, ToServer } from '../src/online/protocol';
 import { energyCost } from '../src/online/shared';
 import { mergedCount, nothingMerged, type Merged } from '../src/online/mergeOwner';
-import { pointsOf, routeEdit } from '../src/online/windowEdit';
+import { pointsOf, routeEdit, type CellEdit } from '../src/online/windowEdit';
+import { commandFootprint } from '../src/online/metroFootprint';
+import { OWN_REACH, type WorkPoint } from '../src/world/ownWork';
 import { ASK_WITHIN, PIN_REACH, type Pin } from '../src/world/settlements';
 import { Pins } from './pins';
 import { Places } from './places';
@@ -29,7 +31,7 @@ import type { PlaceReport } from '../src/world/places';
 import { leaderboard } from '../src/world/leaderboard';
 import { reconcileNote, type OwnerNote, type Reconciled } from '../src/world/reconcile';
 import { surveyFellBack } from '../src/world/terrainMap';
-import { cell as planeCell, cellAt, cellId, cellNamed, cellOf, fromCell, toCell, unmerc, windowToPlane, type PlaneCell, type PlaneWindow } from '../src/world/plane';
+import { cell as planeCell, cellAt, cellId, cellNamed, cellOf, cellToCell, fromCell, toCell, unmerc, windowToPlane, type PlaneCell, type PlaneWindow } from '../src/world/plane';
 import { greatCircle, type LatLon } from '../src/world/geo';
 import { Accounts } from './accounts';
 import { handleAdmin, serverLog, type AdminContext } from './admin';
@@ -56,6 +58,8 @@ import type { Call, ToWorker } from './shardProtocol';
 import type { ToHost, WorldHost } from './worldHost';
 
 const SHARED = process.env.WORLD_RULES !== 'plots';
+/** Is this one of the players who build in anyone's metro (as worldHost.ts METRO_ADMINS)?: told so in their welcome, so the browser's own metro check lets them too. */
+const metroAdmin = (id: string): boolean => (process.env.ADMIN_PLAYERS ?? '').split(',').some((s) => s.trim() === id);
 const DIST = path.resolve('dist');
 /** Over this many bytes waiting on a player's socket, their vehicles wait. */
 const SLOW_BYTES = 2e6;
@@ -629,6 +633,9 @@ export async function startFront(o: FrontOptions): Promise<Front> {
       // A guest leaving for an account from the menu sends its token along: what it built moves to the account (see mergeGuest).
       const guest = r.ok && (what === 'signin' || what === 'signup') ? accounts.takeGuest(m.guest, r.id) : null;
       if (guest && r.ok) {
+        // (a new account: every running city hears it is signed in before the guest's work is moved to it. This used to come only below,
+        // which a sign-up bringing a guest's work never reached, so the cities took the new account for a guest: docs/permissions-audit.md 4)
+        if (what === 'signup') { toAll({ t: 'person', id: r.id, guest: false }); console.log(`New account: ${r.name}`); }
         mergeGuest(guest, { id: r.id, name: r.name }).then(
           (merged) => res.end(JSON.stringify({ ...r, merged: { roads: merged.roads, buildings: merged.buildings, lines: merged.lines, places: merged.places } })),
           (e: unknown) => { console.error(`Moving ${guest.name}'s work to ${r.name} failed:`, e); res.end(JSON.stringify(r)); },
@@ -1018,7 +1025,8 @@ export async function startFront(o: FrontOptions): Promise<Front> {
       // piece was refused, or can't be taken back, would take back whatever this player last made there instead.)
       const kept: string[] = [];
       for (let k = 0; k < r.edits.length; k++) {
-        const a = await worlds[k].prepare({ who, cmd: r.edits[k].cmd, ends: r.edits[k].ends });
+        const work = await borderWork(r.edits[k], worlds[k].id);
+        const a = await worlds[k].prepare({ who, cmd: r.edits[k].cmd, ends: r.edits[k].ends, ...(work.length ? { work } : {}) });
         // (a line across a border: the first cell names it, and its pieces in the others take that name and colour)
         if (a.ok && a.line) for (const e of r.edits.slice(k + 1)) if (e.cmd.t === 'route' && !e.cmd.label) e.cmd = { ...e.cmd, label: a.line };
         if (a.ok && a.undo) kept.push(worlds[k].id);
@@ -1042,6 +1050,33 @@ export async function startFront(o: FrontOptions): Promise<Front> {
       tell(true, text);
       askForName(l, w, cmd);
     });
+  }
+  /**
+   * Whose work stands in the cells next door within reach of an edit near a border, in the edited cell's metres: each cell knows only its
+   * own, so a player's own street just over a border never opened the land round it in someone else's metro, though the browser (which
+   * sees both sides) said it did (docs/permissions-audit.md 6). Only cells awake already are asked; none is woken for it.
+   */
+  async function borderWork(e: CellEdit, shard: string): Promise<WorkPoint[]> {
+    const pts = commandFootprint(e.cmd).filter((p) => Number.isFinite(p?.x) && Number.isFinite(p?.y));
+    // (only where the cell has a metro near it: elsewhere nobody's work is asked about)
+    const metros = metrosSent.get(shard);
+    if (!pts.length || !metros || metros === '[]') return [];
+    const reach = OWN_REACH * 2, c = e.cell, out: WorkPoint[] = [];
+    // (only near a border: anything further in is out of reach of the next cell's work)
+    if (pts.every((p) => Math.abs(p.x) < c.half - reach && Math.abs(p.y) < c.half - reach)) return [];
+    for (const [dr, dc] of [[-1, -1], [-1, 0], [-1, 1], [0, -1], [0, 1], [1, -1], [1, 0], [1, 1]]) {
+      let nb: PlaneCell;
+      try { nb = planeCell(c.row + dr, c.col + dc); } catch { continue; } // (beyond the last row)
+      const entry = cells.shardOf(nb), s = entry ? shards.get(entry.id) : undefined;
+      if (!s || s.state !== 'ready') continue;
+      const there = pts.map((p) => cellToCell(p, c, nb)).filter((q) => Math.abs(q.x) < nb.half + reach && Math.abs(q.y) < nb.half + reach);
+      if (!there.length) continue;
+      try {
+        const got = await s.call<WorkPoint[]>('work', there);
+        for (const q of got) { const p = cellToCell(q, nb, c); out.push({ x: p.x, y: p.y, owner: q.owner }); }
+      } catch { /* (a cell that doesn't answer: its work isn't counted, as before) */ }
+    }
+    return out;
   }
   /** The player has built something: if nothing near has a name (and they could name one), ask them to name it. */
   function askForName(l: Line, w: PlaneWindow, cmd: Command): void {
@@ -1123,7 +1158,7 @@ export async function startFront(o: FrontOptions): Promise<Front> {
         l = { ws, id: who.id, name: who.name, guest: who.guest, energySent: '', watching: new Set(), ahead: new Set(), undo: [], asked: [] };
         const was = online(who.id);
         lines.add(l);
-        raw(ws, { type: 'welcome', you: who.id, name: who.name, players: [], ...(SHARED ? { rules: 'shared' as const, guest: who.guest } : {}) });
+        raw(ws, { type: 'welcome', you: who.id, name: who.name, players: [], ...(SHARED ? { rules: 'shared' as const, guest: who.guest } : {}), ...(metroAdmin(who.id) ? { metroAdmin: true } : {}) });
         raw(ws, { type: 'group', group: groupInfo(who.id) });
         presence(who.id, was);
         const given = sendEnergy(l, true);

@@ -374,7 +374,7 @@ export class RoadNetwork {
 
   /** Nearest segment within r (plus its half width), optionally filtered. */
   nearestSeg(p: V2, r = SNAP, filter?: (s: RSeg) => boolean): { seg: RSeg; t: number; pt: V2; d: number } | null {
-    let best: { seg: RSeg; t: number; pt: V2; d: number } | null = null;
+    let best: { seg: RSeg; t: number; pt: V2; d: number } | null = null, mid = Infinity;
     for (const s of this.segsIn(p.x - r, p.y - r, p.x + r, p.y + r)) {
       if (filter && !filter(s)) continue;
       const c = this.cubic(s);
@@ -384,7 +384,9 @@ export class RoadNetwork {
       if (p.x < minX - pad || p.x > maxX + pad || p.y < minY - pad || p.y > maxY + pad) continue;
       const hit = closest(c, p);
       const d = Math.max(0, hit.d - this.halfWidth(s));
-      if (d <= r && (!best || d < best.d)) best = { seg: s, t: hit.t, pt: hit.pt, d };
+      // (on two roads' surfaces at once, at a junction: the one whose middle line is nearer. It used to be whichever came first, so a tap
+      // on your own road where someone else's met it could pick theirs, and be refused: docs/permissions-audit.md 12)
+      if (d <= r && (!best || d < best.d || (d === best.d && hit.d < mid))) { best = { seg: s, t: hit.t, pt: hit.pt, d }; mid = hit.d; }
     }
     return best;
   }
@@ -488,7 +490,7 @@ export class RoadNetwork {
    * The road a segment is part of, from junction to junction (through bends where only it carries on):
    * each piece with `flip` set where it is drawn the other way round from the first.
    */
-  stretch(segId: number): { seg: RSeg; flip: boolean }[] {
+  stretch(segId: number, keep?: (s: RSeg) => boolean): { seg: RSeg; flip: boolean }[] {
     const first = this.segs.get(segId);
     if (!first) return [];
     const out = [{ seg: first, flip: false }], seen = new Set([first.id]);
@@ -497,7 +499,8 @@ export class RoadNetwork {
       let node = start;
       for (let guard = 0; guard < 500; guard++) {
         const next = this.segsAt(node).filter((o) => !seen.has(o.id));
-        if (this.segsAt(node).length !== 2 || next.length !== 1 || next[0].type !== first.type) break;
+        // (`keep`: only so far as pieces it says, say those a player may change)
+        if (this.segsAt(node).length !== 2 || next.length !== 1 || next[0].type !== first.type || (keep && !keep(next[0]))) break;
         const o = next[0];
         seen.add(o.id);
         // Carrying on the way we went: forward if it starts where we are (when walking forward).
@@ -794,7 +797,7 @@ export class RoadNetwork {
    * Where only two pieces of the same road meet at node n, carrying straight on, and one is shorter than MIN_SEG:
    * the longer one is stretched to the far end of the short one, which goes. Returns whether it did.
    */
-  private absorbShort(n: number): boolean {
+  private absorbShort(n: number, keep?: Set<number>): boolean {
     const at = this.segsAt(n);
     if (at.length !== 2 || this.nodes.get(n)?.border) return false;
     const [p, q] = at, len = (s: RSeg) => cubicLength(this.cubic(s));
@@ -803,6 +806,9 @@ export class RoadNetwork {
     if (!((p.b === n && q.a === n) || (p.a === n && q.b === n))) return false;
     const same = (k: keyof RSeg) => JSON.stringify(p[k] ?? null) === JSON.stringify(q[k] ?? null);
     if (!(['type', 'lanes', 'oneWay', 'bridge', 'zones', 'owner', 'aux'] as const).every(same)) return false;
+    // (not a piece just drawn into one that was there, or the other way about: a new piece has no owner yet while it is built, so it
+    // looked like the map's own road, and a short link a guest drew went into the map's road, theirs no more: docs/permissions-audit.md 11)
+    if (keep && keep.has(p.id) !== keep.has(q.id)) return false;
     const tp = tangent(this.cubic(p), p.b === n ? 1 : 0), tq = tangent(this.cubic(q), q.a === n ? 0 : 1);
     if (tp.x * tq.x + tp.y * tq.y < 0.95) return false; // (a corner: two roads, not one)
     const [short, long] = len(p) <= len(q) ? [p, q] : [q, p];
@@ -834,7 +840,7 @@ export class RoadNetwork {
         if (!this.segs.has(s.id) || !this.plain(s) || cubicLength(this.cubic(s)) >= MIN_SEG) continue;
         const da = this.segsAt(s.a).length, db = this.segsAt(s.b).length;
         if (da === 1 || db === 1) continue;
-        if ((da === 2 && this.absorbShort(s.a)) || (db === 2 && this.absorbShort(s.b))) { gone++; continue; }
+        if ((da === 2 && this.absorbShort(s.a, keep)) || (db === 2 && this.absorbShort(s.b, keep))) { gone++; continue; }
         if (keep?.has(s.id)) continue;
         // (the quieter junction goes to the busier one)
         const [from, into] = da <= db ? [s.a, s.b] : [s.b, s.a];

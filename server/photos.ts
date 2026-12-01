@@ -92,6 +92,30 @@ export class Photos {
     return ids;
   }
 
+  /**
+   * Guests who joined accounts (guest id -> account id): their photos are the accounts' now, so they can still take them down (and
+   * the browser shows them as theirs). Returns how many moved.
+   */
+  moveOwners(to: ReadonlyMap<string, string>, names: ReadonlyMap<string, string> = new Map()): number {
+    let n = 0;
+    for (const p of this.list) {
+      const into = to.get(p.by);
+      if (!into) continue;
+      p.by = into;
+      const name = names.get(into);
+      if (name) p.name = name;
+      n++;
+    }
+    for (const [from, into] of to) {
+      const was = this.posted.get(from);
+      if (!was) continue;
+      this.posted.delete(from);
+      this.posted.set(into, [...(this.posted.get(into) ?? []), ...was]);
+    }
+    if (n) this.save();
+    return n;
+  }
+
   private drop(id: string): void {
     this.list = this.list.filter((p) => p.id !== id);
     try { fs.rmSync(path.join(this.dir, `${id}.jpg`), { force: true }); } catch { /* already gone */ }

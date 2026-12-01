@@ -14,6 +14,7 @@ import type { V2 } from '../src/net/geometry';
 import type { Command } from '../src/online/commands';
 import type { FromServer } from '../src/online/protocol';
 import type { CellPieces } from '../src/world/nycPlane';
+import type { WorkPoint } from '../src/world/ownWork';
 import { currentMap, registerWater } from '../src/world/maps';
 import { isRegionInfo, type RegionInfo } from '../src/world/regions';
 import type { OutlinesData } from '../src/world/outlines';
@@ -103,7 +104,8 @@ function answer(what: string, arg: unknown): unknown {
     case 'health': return host.health();
     // (the thread's heap, after a full collection when node was started with --expose-gc: scripts/soak.mts watches it for leaks)
     case 'heap': { (globalThis as { gc?: () => void }).gc?.(); const h = v8.getHeapStatistics(); return { used: h.used_heap_size, total: h.total_heap_size }; }
-    case 'prepare': { const a = arg as { who: { id: string; guest: boolean; name: string }; cmd: Command; ends?: V2[] }; return host.prepare(a.who, a.cmd, a.ends); }
+    case 'prepare': { const a = arg as { who: { id: string; guest: boolean; name: string }; cmd: Command; ends?: V2[]; work?: WorkPoint[] }; return host.prepare(a.who, a.cmd, a.ends, a.work); }
+    case 'work': return host.work(arg as V2[]);
     case 'commit': host.commit(); return true;
     case 'abort': host.abort(); return true;
     case 'undoEdit': return host.undoEdit(arg as string);

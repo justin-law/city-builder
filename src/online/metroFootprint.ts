@@ -33,6 +33,9 @@ export function commandFootprint(cmd: Command, w?: World | null): V2[] {
     }
     case 'blueprint': return Array.isArray(cmd.items) ? cmd.items.flatMap((it) => commandFootprint(it, w)) : [];
     case 'bulldoze': case 'bus': return [];
+    // (clearing zoning builds nothing: like a bulldozer, it is looked at in shared.ts, where clearing is always yours to do. Its tap point
+    // used to be checked here first, and refused beside the metro owner's lots: docs/permissions-audit.md 10)
+    case 'zone': return cmd.zone && cmd.p ? [cmd.p] : [];
     case 'move': return cmd.p && cmd.d ? [cmd.p, { x: cmd.p.x + cmd.d.x, y: cmd.p.y + cmd.d.y }] : [];
     case 'restyle': { const s = w?.net.segs.get(cmd.seg); return s && w ? w.bridgeCrossing(s.id).flatMap((p) => alongCurve(w.net.cubic(p), 20)) : []; }
     default: return 'p' in cmd && cmd.p ? [cmd.p] : [];

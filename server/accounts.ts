@@ -197,6 +197,9 @@ export class Accounts {
     const a = this.byId.get(s.id);
     if (!a) return null;
     a.seen = Date.now();
+    // (a session in use goes on: it used to run out 90 days after it was made however often it was used, and the browser then made
+    // a new guest, with a new id, who could no longer bulldoze or change anything the player had built: docs/permissions-audit.md 3)
+    if (s.expires - a.seen < SESSION_MS / 2) s.expires = a.seen + SESSION_MS;
     this.saveSoon();
     return { id: a.id, name: a.name, guest: !!a.guest, banned: a.banned };
   }

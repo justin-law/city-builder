@@ -10,10 +10,11 @@ describe('the road network\'s index of where its segments are', () => {
     const at = () => ({ x: (r() - 0.5) * 6000, y: (r() - 0.5) * 6000 });
     // Look at every segment, as nearestSeg did before it had the index.
     const slow = (p: { x: number; y: number }, rad: number) => {
-      let best: { seg: RSeg; d: number } | null = null;
+      let best: { seg: RSeg; d: number; mid: number } | null = null;
       for (const sg of net.segs.values()) {
-        const d = Math.max(0, closest(net.cubic(sg), p).d - net.halfWidth(sg));
-        if (d <= rad && (!best || d < best.d)) best = { seg: sg, d };
+        const mid = closest(net.cubic(sg), p).d, d = Math.max(0, mid - net.halfWidth(sg));
+        // (on two roads' surfaces at once: the one whose middle line is nearer, see nearestSeg)
+        if (d <= rad && (!best || d < best.d || (d === best.d && mid < best.mid))) best = { seg: sg, d, mid };
       }
       return best?.seg.id ?? null;
     };

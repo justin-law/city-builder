@@ -75,6 +75,22 @@ export function alongRoads(net: RoadNetwork, c: Cubic, lv: number, reach = 0): [
   return runs;
 }
 
+/**
+ * The roads a new one along c would run along (and merge into, or turn into its kind), every few metres of the stretches alongRoads finds:
+ * the very roads drawing it changes, by direction as well as distance, so that a road crossing it at a junction is never taken for one.
+ */
+export function roadsUnder(net: RoadNetwork, c: Cubic, lv: number, reach = 0): RSeg[] {
+  const out = new Map<number, RSeg>(), near = nearby(net, c);
+  for (const [t0, t1] of alongRoads(net, c, lv, reach)) {
+    const n = Math.max(2, Math.ceil((cubicLength(c) * (t1 - t0)) / STEP));
+    for (let k = 0; k <= n; k++) {
+      const t = t0 + ((t1 - t0) * k) / n, h = roadUnder(net, bez(c, t), tangent(c, t), lv, near, undefined, reach);
+      if (h) out.set(h.seg.id, h.seg);
+    }
+  }
+  return [...out.values()];
+}
+
 /** Drawing this kind over that one upgrades it (street to avenue to stroad); a smaller road drawn over a bigger one just joins it. */
 const upgrades = (drawn: RoadTypeId, there: RoadTypeId) => ROAD_TYPES[drawn].rank > ROAD_TYPES[there].rank;
 

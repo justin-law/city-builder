@@ -3,6 +3,10 @@ import { borderCrossings, cubicInCell, cubicOnPlane } from '../world/borderCut';
 import { cellAt, cellId, cellNamed, planeToCell, windowToPlane, type PlaneCell, type PlaneWindow } from '../world/plane';
 import type { Command, RouteAcross } from './commands';
 import { LOCAL_KEY, newSpanKey, SPAN_KEY, spanRuns } from './lineSpan';
+import type { RoadNetwork, RSeg } from '../net/network';
+import { hasAccess } from '../net/roadTypes';
+import { centreOf, type Building } from '../world/buildings';
+import { zoneable } from '../world/zoning';
 
 /**
  * An edit as a browser sends it, in its window's metres, turned into what each cell has to do, in that cell's own metres
@@ -36,6 +40,37 @@ export function pointsOf(cmd: Command): V2[] {
     case 'move': return cmd.d && Number.isFinite(cmd.d.x) && Number.isFinite(cmd.d.y) ? [cmd.p, { x: cmd.p.x + cmd.d.x, y: cmd.p.y + cmd.d.y }] : [cmd.p, { x: NaN, y: NaN }];
     default: return 'p' in cmd && cmd.p ? [cmd.p] : [];
   }
+}
+
+/**
+ * The commands that name a road or building by a tap near it (zoning goes to the road within 30 m): sent with the cell of what was tapped
+ * (tapCell), they go to that cell even when the tap itself is just over its border. They used to go to the cell under the pointer, which
+ * found the road nearest there instead, often someone else's, and refused it: docs/permissions-audit.md 8.
+ */
+export const TAP_SLACK_CMDS: ReadonlySet<Command['t']> = new Set(['zone', 'bulldoze', 'lanes', 'oneway', 'subdivide', 'rename']);
+/** How far (a cell's metres) over its border such a tap may be. */
+export const TAP_SLACK = 40;
+const nearCell = (c: PlaneCell, p: V2, m: number) => m > 0 && Math.abs(p.x) <= c.half + m && Math.abs(p.y) <= c.half + m;
+
+/**
+ * The cell (its name) of what a tap command is about, if it isn't the cell under the tap: the road or building the server will pick, worked
+ * out the same way in the browser's window (in its metres). Undefined where they are the same cell, or nothing is there.
+ */
+export function tapCell(w: { net: RoadNetwork; buildingAt(p: V2): Building | null }, cmd: Command, cellNameAt: (p: V2) => string): string | undefined {
+  if (!TAP_SLACK_CMDS.has(cmd.t) || !('p' in cmd) || !finiteP(cmd.p)) return undefined;
+  if (cmd.t === 'bulldoze' && (cmd.under || Array.isArray(cmd.area))) return undefined;
+  const p = cmd.p, net = w.net, mid = (s: RSeg | undefined) => (s ? net.pointAt(s, 0.5) : null);
+  let at: V2 | null = null;
+  switch (cmd.t) {
+    case 'zone': at = mid(net.nearestSeg(p, 30, zoneable)?.seg); break;
+    case 'lanes': case 'oneway': at = mid(net.nearestSeg(p, 6)?.seg); break;
+    case 'subdivide': at = mid(net.nearestSeg(p, 6, hasAccess)?.seg); break;
+    case 'rename': { const b = w.buildingAt(p); at = b ? centreOf(b) : null; break; }
+    case 'bulldoze': { const b = w.buildingAt(p); at = b ? centreOf(b) : mid(net.nearestSeg(p, 4, (s) => !s.tunnel)?.seg); break; }
+  }
+  if (!at) return undefined;
+  const there = cellNameAt(at);
+  return there !== cellNameAt(p) ? there : undefined;
 }
 
 /** One cell's share of an edit: the command in its metres, and the ends of road on its border. */
@@ -107,7 +142,9 @@ export function routeEdit(cmd: Command, w: PlaneWindow, named: PlaneCell | null)
   if (!pts.every(finiteP)) return { error: 'Nowhere to do that.' };
   const cell = named ?? (pts.length ? cellOfPoint(pts[0]) : null);
   if (!cell) return { error: 'Which part of the world is that for?' };
-  if (pts.some((p) => cellId(cellOfPoint(p)) !== cellId(cell))) return { error: 'That goes across a border: do it on one side at a time.' };
+  // (a tap on a road or building near a border may land a few metres over it: the browser names the cell of what was tapped, see tapCell)
+  const slack = named && TAP_SLACK_CMDS.has(cmd.t) ? TAP_SLACK : 0;
+  if (pts.some((p) => cellId(cellOfPoint(p)) !== cellId(cell) && !nearCell(cell, inCell(cell)(p), slack))) return { error: 'That goes across a border: do it on one side at a time.' };
   return { edits: [{ cell, ends: [], cmd: mapPoints(cmd, inCell(cell)) }], atomic: false };
 }
 

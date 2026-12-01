@@ -266,6 +266,14 @@ describe('signing in from a guest, on a real server', () => {
     expect(other.ok).toBe(true);
     expect(other.merged).toBeUndefined();
     expect(await owners(A.id)).toContain(made.id);
+    // The city awake was told the new account is signed in, not a guest: another signed-in player may not clear its work away
+    // (docs/permissions-audit.md 4: a sign-up bringing a guest's work never said so, and the new account went on being a guest there).
+    const builder = new Browser(front.port, other.token, A.id);
+    open.push(builder);
+    await builder.until('world');
+    const cleared = await builder.command({ t: 'bulldoze', p: { x: 190, y: 600 } });
+    expect(cleared.ok).toBe(false);
+    expect(await owners(A.id)).toContain(made.id);
   }, 60000);
 
   it("gives a guest whose browser is gone to an account, from City Hall", async () => {

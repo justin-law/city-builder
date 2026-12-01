@@ -2471,7 +2471,7 @@ export class Tools {
       if (hit && this.tool === 'oneWay') {
         // The whole road changes, so light it all up, with the way traffic would go after this click.
         const next = !hit.seg.oneWay ? 1 : hit.seg.oneWay === 1 ? -1 : 0;
-        for (const { seg, flip } of w.net.stretch(hit.seg.id)) {
+        for (const { seg, flip } of w.net.stretch(hit.seg.id, this.remote ? this.mayDig : undefined)) {
           const c = w.net.cubic(seg);
           this.ribbon(c, w.net.halfWidth(seg) * 2 + 2, 0, HILITE, seg);
           if (next) this.arrows((next === 1) !== flip ? c : { p0: c.p3, p1: c.p2, p2: c.p1, p3: c.p0 }, 0.8, 0xffffff);

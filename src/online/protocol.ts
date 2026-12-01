@@ -112,7 +112,8 @@ export type FromServer =
    * a tab still open from an older build, which knows no records. A server from before maps sends neither (the region).
    */
   | { type: 'welcome'; you: string; name: string; players: PlayerInfo[]; map?: MapId; mapRecord?: MapRecord;
-      /** 'shared': the shared world's rules (online/shared.ts): no plots, no money, an energy bar. */ rules?: 'shared'; guest?: boolean }
+      /** 'shared': the shared world's rules (online/shared.ts): no plots, no money, an energy bar. */ rules?: 'shared'; guest?: boolean;
+      /** One of the players who build in anyone's metro (ADMIN_PLAYERS): the browser's metro check lets them, as the server's does. */ metroAdmin?: boolean }
   /**
    * A generated map's water, before the welcome: a record naming water this build has no name for can't be played
    * until the browser has it (world/maps.ts). Not sent for the maps every build carries.

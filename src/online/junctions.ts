@@ -496,16 +496,33 @@ export function buildJunction(w: World, jp: JunctionPlan, who: string, now: numb
   for (const cut of jp.cuts) cutRoad(w.net, cut);
   if (!jp.plan) { if (real) for (const b of jp.victims) w.removeBuilding(b.id); return null; }
   const before = new Set(w.net.segs.keys());
-  const built = w.buildInterchange(jp.plan, false);
+  const { value: built, halves } = cutting(w.net, () => {
+    const b = w.buildInterchange(jp.plan!, false);
+    if (typeof b === 'string') return b;
+    if (real) for (const v of jp.victims) w.removeBuilding(v.id);
+    for (const p of jp.rings) {
+      const n = w.net.nearestNode(p, 8);
+      if (n && w.net.segsAt(n.id).length >= 3) w.makeRoundabout(n.id, 1, true);
+    }
+    return b;
+  });
   if (typeof built === 'string') return built;
-  if (real) for (const b of jp.victims) w.removeBuilding(b.id);
-  for (const p of jp.rings) {
-    const n = w.net.nearestNode(p, 8);
-    if (n && w.net.segsAt(n.id).length >= 3) w.makeRoundabout(n.id, 1, true);
-  }
-  for (const s of w.net.segs.values()) if (!before.has(s.id) && (s.type === 'ramp' || s.type === 'ring')) { s.owner = who; s.made = now; }
+  // (its own ramps and rings: not the halves of someone else's ramp one of them was joined onto, which keep their owner, see splitSeg)
+  for (const s of w.net.segs.values()) if (!before.has(s.id) && (s.type === 'ramp' || s.type === 'ring') && !halfOf(halves, s.id, before)) { s.owner = who; s.made = now; }
   return null;
 }
+
+/**
+ * Run `f` noting every piece cut from another (RoadNetwork.halves), inside any noting already under way (whose map it then shares).
+ * Returns what it returned, and the pieces cut and what each was first cut from.
+ */
+export function cutting<T>(net: World['net'], f: () => T): { value: T; halves: ReadonlyMap<number, number> } {
+  const outer = net.halves, halves = outer ?? new Map<number, number>();
+  net.halves = halves;
+  try { return { value: f(), halves }; } finally { if (!outer) net.halves = null; }
+}
+/** Is this piece a half of a road that stood before (`before`), cut where something was joined to it? */
+export const halfOf = (halves: ReadonlyMap<number, number>, id: number, before: ReadonlySet<number>) => { const root = halves.get(id); return root !== undefined && before.has(root); };
 
 /** How many ramps a plan has. */
 const rampCount = (jp: JunctionPlan) => jp.plan?.ramps.length ?? 0;
@@ -647,12 +664,15 @@ export function applyConnect(w: World, cmd: Extract<Command, { t: 'connect' }>, 
   const box: [number, number, number, number] = [Math.min(...xs) - 1200, Math.min(...ys) - 1200, Math.max(...xs) + 1200, Math.max(...ys) + 1200];
   const was = new Map(net.segsIn(...box).map((s) => [s, net.cubic(s)]));
   const watch = new NetWatch(net, box), b0 = new Map(w.buildings);
-  const built = w.buildInterchange(c.plan, false);
+  const before = new Set(net.segs.keys());
+  const { value: built, halves } = cutting(net, () => w.buildInterchange(c.plan, false));
   if (typeof built === 'string') return no(built);
   const edit = watch.done();
-  // Its own pieces (the ramps, and a road carried across the highway), not the halves of the roads it split where it joined them.
+  // Its own pieces (the ramps, and a road carried across the highway), not the halves of the roads it split where it joined them (nor of
+  // anyone's ramp one of its ends came down on: those were made the Connecting player's, docs/permissions-audit.md 15).
   for (const s of edit.added) {
     const m = net.pointAt(s, 0.5);
+    if (halfOf(halves, s.id, before)) continue;
     if (s.type !== 'ramp' && edit.gone.some((old) => was.has(old) && closest(was.get(old)!, m).d < 2)) continue;
     s.owner = who; s.made = now;
   }

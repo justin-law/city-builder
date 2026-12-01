@@ -170,6 +170,8 @@ export function applyMove(w: World, plan: MovePlan): MoveResult {
       }
     }
   } finally { net.halves = null; }
+  // (a piece made for one stretch and then tidied into the next one's is gone: docs/permissions-audit.md 14)
+  for (let k = made.length - 1; k >= 0; k--) if (!net.segs.has(made[k])) made.splice(k, 1);
   // Each new piece is what it came from: zoning, one-way, owner (turned round where it was drawn the other way).
   for (const id of made) {
     const s = net.segs.get(id)!, m = net.pointAt(s, 0.5);

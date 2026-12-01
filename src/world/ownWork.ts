@@ -1,5 +1,5 @@
 import type { V2 } from '../net/geometry';
-import { centreOf, lotCorners } from './buildings';
+import { centreOf, lotCorners, type Building } from './buildings';
 import { alongCurve, type MetroRegion, type Runs } from './metroLock';
 import type { PlanePoint } from './plane';
 import type { World } from './world';
@@ -64,17 +64,27 @@ export function workIn(w: Pick<World, 'net' | 'buildings'>, keep?: { segs: Reado
   const m = OWN_REACH * 2, box = pts?.length ? [Math.min(...pts.map((p) => p.x)) - m, Math.min(...pts.map((p) => p.y)) - m, Math.max(...pts.map((p) => p.x)) + m, Math.max(...pts.map((p) => p.y)) + m] : null;
   const inBox = (p: V2) => !box || (p.x >= box[0] && p.y >= box[1] && p.x <= box[2] && p.y <= box[3]);
   for (const s of w.net.segs.values()) {
-    if (!s.owner || (keep && !keep.segs.has(s.id))) continue;
+    // (whoever built it, and whoever zoned a side of it that they didn't build: a side of the map's road zoned is that player's work too)
+    const zoners = [s.zoneBy?.l?.[0], s.zoneBy?.r?.[0]].filter((z): z is string => !!z && z !== s.owner);
+    if ((!s.owner && !zoners.length) || (keep && !keep.segs.has(s.id))) continue;
     const c = w.net.cubic(s);
     if (box && (Math.max(c.p0.x, c.p1.x, c.p2.x, c.p3.x) < box[0] || Math.min(c.p0.x, c.p1.x, c.p2.x, c.p3.x) > box[2] || Math.max(c.p0.y, c.p1.y, c.p2.y, c.p3.y) < box[1] || Math.min(c.p0.y, c.p1.y, c.p2.y, c.p3.y) > box[3])) continue;
-    for (const p of alongCurve(c, ALONG)) if (inBox(p)) out.push({ x: p.x, y: p.y, owner: s.owner });
+    for (const owner of new Set([...(s.owner ? [s.owner] : []), ...zoners])) for (const p of alongCurve(c, ALONG)) if (inBox(p)) out.push({ x: p.x, y: p.y, owner });
   }
   for (const b of w.buildings.values()) {
-    if (!b.owner || (keep && !keep.buildings.has(b.id))) continue;
+    // (one grown on frontage someone zoned, or along their road, is theirs as shared.ts buildingOwner has it: it used to count for nobody)
+    const owner = b.owner ?? grownBy(w, b);
+    if (!owner || (keep && !keep.buildings.has(b.id))) continue;
     if (box && !inBox(centreOf(b)) && !lotCorners(b).some(inBox)) continue;
-    for (const p of [...lotCorners(b), centreOf(b)]) out.push({ x: p.x, y: p.y, owner: b.owner });
+    for (const p of [...lotCorners(b), centreOf(b)]) out.push({ x: p.x, y: p.y, owner });
   }
   return out;
+}
+
+/** Whose a building with no owner of its own is: whoever zoned its side of the street, or else built the street (as shared.ts buildingOwner). */
+function grownBy(w: Pick<World, 'net'>, b: Building): string | undefined {
+  const s = b.access ? w.net.segs.get(b.access.seg) : undefined;
+  return s ? s.zoneBy?.[b.access!.side === 1 ? 'r' : 'l']?.[0] ?? s.owner : undefined;
 }
 
 /** The work in a world, worked out again only when the world has changed (a browser asks as the mouse moves). */
@@ -91,8 +101,9 @@ export function workCache(): (w: Pick<World, 'net' | 'buildings' | 'version' | '
  * A metro as a player sees it: without the squares round their own work that are open to them (WorkNear.opens), for the red wash
  * while a tool is in hand. The same region if none are. `toPlane` / `toLocal`: between the work's metres and the plane.
  */
-export function withoutOwn(r: MetroRegion, who: string, work: WorkNear, toPlane: (p: { x: number; y: number }) => PlanePoint, toLocal: (p: PlanePoint) => { x: number; y: number }): MetroRegion {
-  const mine = work.of(who);
+export function withoutOwn(r: MetroRegion, who: string, work: WorkNear, toPlane: (p: { x: number; y: number }) => PlanePoint, toLocal: (p: PlanePoint) => { x: number; y: number }, mates?: ReadonlySet<string>): MetroRegion {
+  // (a friend's work opens the land round it as the player's own does, as MetroLock.barring has it: the wash used to leave it red)
+  const mine = [...work.of(who), ...[...(mates ?? [])].filter((m) => m !== who).flatMap((m) => work.of(m))];
   if (!mine.length) return r;
   const open = new Map<number, Set<number>>(), tried = new Set<string>();
   for (const q of mine) {
@@ -103,7 +114,7 @@ export function withoutOwn(r: MetroRegion, who: string, work: WorkNear, toPlane:
       if (tried.has(k)) continue;
       tried.add(k);
       if (!inRuns(r.rows[j], i)) continue;
-      if (work.opens(toLocal({ x: r.x0 + (i + 0.5) * r.step, y: r.y0 + (j + 0.5) * r.step }), who, r.owners)) (open.get(j) ?? open.set(j, new Set()).get(j)!).add(i);
+      if (work.opens(toLocal({ x: r.x0 + (i + 0.5) * r.step, y: r.y0 + (j + 0.5) * r.step }), who, r.owners, mates)) (open.get(j) ?? open.set(j, new Set()).get(j)!).add(i);
     }
   }
   if (!open.size) return r;

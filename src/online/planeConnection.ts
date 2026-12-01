@@ -22,6 +22,7 @@ import { commandFootprint } from './metroFootprint';
 import { clientRules, SHARED_MAX_VEHICLES } from './shared';
 import { insertStop, joinRuns } from './lineSpan';
 import { MODES, modeOf } from '../world/trams';
+import { tapCell } from './windowEdit';
 
 /**
  * The whole Earth as one connection, as far as the rest of the browser can tell: it speaks the messages of a single server, on a
@@ -142,10 +143,12 @@ export class PlaneConnection {
    * The world in this browser (the window's), set by the session: who built what near a point, so that the land round a player's own
    * work in someone else's metro is still theirs here as on the server (world/ownWork.ts).
    */
-  world: Pick<World, 'net' | 'buildings' | 'version' | 'buildingsStamp'> | null = null;
+  world: Pick<World, 'net' | 'buildings' | 'version' | 'buildingsStamp' | 'buildingAt'> | null = null;
   private workOf = workCache();
   private work = (): WorkNear | null => (this.world ? this.workOf(this.world) : null);
-  private lockOf(regions: MetroRegion[]): MetroLock { return new MetroLock(regions, (p) => windowToPlane(this.window, p), undefined, () => clientRules.friends); }
+  /** This player builds in anyone's metro (ADMIN_PLAYERS on the server; the world line's welcome says). */
+  private admin = false;
+  private lockOf(regions: MetroRegion[]): MetroLock { return new MetroLock(regions, (p) => windowToPlane(this.window, p), this.admin ? new Set([this.you]) : undefined, () => clientRules.friends); }
   /** The player's friend group has changed: a groupmate's metro is open to them (the red wash is worked out again). */
   groupChanged(): void { this.metrosVersion++; }
 
@@ -159,7 +162,7 @@ export class PlaneConnection {
     const key = `${this.metrosVersion}:${this.window.x},${this.window.y},${this.window.k}`;
     if (this.carved?.work !== work || this.carved.key !== key) {
       const win = this.window;
-      this.carved = { work, key, regions: theirs.map((r) => withoutOwn(r, this.you, work, (p) => windowToPlane(win, p), (q) => planeToWindow(win, q))) };
+      this.carved = { work, key, regions: theirs.map((r) => withoutOwn(r, this.you, work, (p) => windowToPlane(win, p), (q) => planeToWindow(win, q), clientRules.friends)) };
     }
     return this.carved.regions;
   }
@@ -234,6 +237,7 @@ export class PlaneConnection {
     if (c.t === 'bus' || c.t === 'stop') { const a = carry(c.route); c = { ...c, route: a.id }; cell = a.cell; }
     else if (c.t === 'restyle') { const a = carry(c.seg); c = { ...c, seg: a.id }; cell = a.cell; }
     else if (c.t === 'deal' || (c.t === 'district' && c.act !== 'new' && c.act !== 'paint')) { cell = this.primary()?.id; }
+    else if (this.world) cell = tapCell(this.world, c, (p) => this.cellNameAt(p));
     this.line.send({ type: 'edit', wx: this.window.x, wy: this.window.y, wk: this.window.k, cmd: c, ...(cell ? { cell } : {}) });
   }
 
@@ -402,6 +406,8 @@ export class PlaneConnection {
     if (m.type === 'metros') { this.metros = this.lockOf(m.regions); this.metrosVersion++; return; }
     if (m.type === 'welcome') {
       this.you = m.you;
+      // (a player who builds in anyone's metro, as the server lets them: the browser used to refuse them first, docs/permissions-audit.md 7)
+      if (!!m.metroAdmin !== this.admin) { this.admin = !!m.metroAdmin; this.metros = this.lockOf([...this.metros.regions]); this.metrosVersion++; }
       const first = !this.welcomed;
       if (first) this.welcomedAt = performance.now();
       this.welcomed = true;

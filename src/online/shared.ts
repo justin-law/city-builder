@@ -4,7 +4,7 @@ import { hasAccess, ROAD_TYPES, type RoadTypeId } from '../net/roadTypes';
 import type { RSeg } from '../net/network';
 import { joinsRoads } from '../net/tieEnds';
 import { blocked, centreOf, handPlacedInWay, isHome, KINDS, lotCorners, portFill, reattach, ROADLESS, type Building, type BuildingKind } from '../world/buildings';
-import { alongRoads, reachOf, surface } from '../world/overlaps';
+import { reachOf, roadsUnder, surface } from '../world/overlaps';
 import { MODES, modeOf, openLine, outAndBack, shapeNote, stationSite, transitRoad, vehicleWord, type Mode } from '../world/trams';
 import type { RoadNetwork } from '../net/network';
 import { ROUTE_COLORS, type BusRoute, type World } from '../world/world';
@@ -737,7 +737,7 @@ export function applyShared(w: World, cmd: Command, who: string, now = Date.now(
   // (whose work is where, as it stood before: asked only where someone else's metro is in the way, and kept for the look afterwards)
   const foot = commandFootprint(cmd, w);
   let work: WorkNear | null = null;
-  const barred = lock.refusal(foot, who, () => (work = new WorkNear(workIn(w, null, foot))));
+  const barred = lock.refusal(foot, who, () => (work = workNear(w, null, foot)));
   if (barred) return no(barred);
   // (a bulldozer only takes away: what is left of a road it cut is the road as it was)
   if (depth > 0 || cmd.t === 'bulldoze') return applyHere(w, cmd, who, now);
@@ -761,7 +761,7 @@ export function applyShared(w: World, cmd: Command, who: string, now = Date.now(
   for (const [id, s] of w.net.segs) if (!segs.has(id) && s.owner === who) made.push(...alongCurve(w.net.cubic(s)).filter((p) => !was.length || !before(p)));
   for (const [id, b] of w.buildings) if (!buildings.has(id) && b.owner === who) made.push(...lotCorners(b), centreOf(b));
   // (what stood before the edit, near it; else what is left of that now, without what the edit built: it can't make way for itself)
-  const after = lock.refusal(made, who, () => work ?? new WorkNear(workIn(w, { segs, buildings }, made)));
+  const after = lock.refusal(made, who, () => work ?? workNear(w, { segs, buildings }, made));
   if (!after) return r;
   const err = r.undo?.();
   if (err || !r.undo) console.warn(`An edit inside someone else's metro could not be taken back (${cmd.t}): ${err ?? 'no undo'}`);
@@ -777,9 +777,17 @@ const boxAround = (pts: V2[], m: number): Box | null => {
 };
 const inBox = (b: Box, c: Cubic) => [c.p0, c.p1, c.p2, c.p3].some((p) => p.x >= b[0] && p.y >= b[1] && p.x <= b[2] && p.y <= b[3]);
 
+/**
+ * Whose work is near these points: this world's, and what the front sent of the cells next door (World.borderWork), so that a player's own
+ * work just over a border opens the land round it here as it does there, and as the browser, which sees both sides, says it does.
+ */
+function workNear(w: World, keep: Parameters<typeof workIn>[1], pts: V2[]): WorkNear {
+  return new WorkNear(w.borderWork?.length ? [...workIn(w, keep, pts), ...w.borderWork] : workIn(w, keep, pts));
+}
+
 /** Inside a metro that isn't theirs, a player may still clear their own work: why not this, or null. */
 function metroKeeps(w: World, pts: V2[], who: string, theirs: boolean): string | null {
-  return theirs ? null : w.metroLock?.refusal(pts, who, () => new WorkNear(workIn(w, null, pts))) ?? null;
+  return theirs ? null : w.metroLock?.refusal(pts, who, () => workNear(w, null, pts)) ?? null;
 }
 
 /**
@@ -805,6 +813,12 @@ function moveShared(w: World, cmd: Extract<Command, { t: 'move' }>, who: string)
     if (locked) return no(locked);
   }
   if (plan.victims.some((b) => !mayClearBuilding(w, b, who))) return no('It would land on a building someone else made. Move it somewhere clear.');
+  // (put down along another road, it would be merged into that one: its own piece gone, and the houses that went with it on that road, whoever's
+  // it is, theirs no more. As for drawing a road: docs/permissions-audit.md 14)
+  const moving = new Set(roads.map((s) => s.id));
+  for (const p of plan.pieces) {
+    if (roadsUnder(net, p.c, 0, surface(p.seg.type) ? reachOf(p.seg.type) : 0).some((s) => !moving.has(s.id) && !mayClearRoad(w, s.owner, who))) return no('It would land along a road someone else built. Move it somewhere clear, or across that road.');
+  }
   const kept = keptInWay(w, plan.victims, who);
   if (kept) return no(kept);
   for (const p of plan.pieces) { const hill = w.hillError(p.c, 0); if (hill) return no(hill); }
@@ -812,7 +826,10 @@ function moveShared(w: World, cmd: Extract<Command, { t: 'move' }>, who: string)
   const pts = [...plan.pieces.flatMap((p) => [p.c.p0, p.c.p1, p.c.p2, p.c.p3, ...Object.values(net.cubic(p.seg))]), ...plan.bent.flatMap((b) => Object.values(net.cubic(b.seg)))];
   for (const id of plan.moves.keys()) { const n = net.nodes.get(id)!; pts.push(n, plan.moves.get(id)!); }
   const M = 150, watch = new NetWatch(net, [Math.min(...pts.map((p) => p.x)) - M, Math.min(...pts.map((p) => p.y)) - M, Math.max(...pts.map((p) => p.x)) + M, Math.max(...pts.map((p) => p.y)) + M]);
-  const r = applyMove(w, plan), edit = watch.done(), movedIds = new Set(r.moved.map(([nb]) => nb.id));
+  w.mayChangeRoad = (s) => mayClearRoad(w, s.owner, who);
+  let r: ReturnType<typeof applyMove>;
+  try { r = applyMove(w, plan); } finally { w.mayChangeRoad = null; }
+  const edit = watch.done(), movedIds = new Set(r.moved.map(([nb]) => nb.id));
   const undo = (): string | null => {
     if (r.moved.some(([nb]) => w.buildings.get(nb.id) !== nb)) return 'What went with it has changed since, so it stays where it is.';
     const ids = new Set(edit.added.map((s) => s.id));
@@ -883,10 +900,9 @@ function applyHere(w: World, cmd: Command, who: string, now: number): Result {
       // (a tunnel runs under everything and turns nothing into itself)
       // (as far off its middle line as an avenue or stroad drawn over it would still turn it into one: see reachOf)
       const reach = surface(cmd.type) ? reachOf(cmd.type) : 0;
-      if (lv >= 0) for (const [a, b] of alongRoads(net, cmd.c, lv, reach)) {
-        const hit = net.nearestSeg(bez(cmd.c, (a + b) / 2), 8 + reach, reach ? (s) => surface(s.type) && !s.tunnel : undefined);
-        if (hit && !mayClearRoad(w, hit.seg.owner, who)) return no('That runs along a road someone else built. Cross it or join it, but leave it as it is.');
-      }
+      // (the roads it would really run along, by direction too: the nearest road to the middle of a stretch along your own street was
+      // whichever came first where a stranger's road crossed it there, and the avenue was refused: docs/permissions-audit.md 12)
+      if (lv >= 0 && roadsUnder(net, cmd.c, lv, reach).some((s) => !mayClearRoad(w, s.owner, who))) return no('That runs along a road someone else built. Cross it or join it, but leave it as it is.');
       // Under a downtown there is nearly always a road to start from and no room beside it: a tunnel then starts out of sight, to come up further on.
       if (lv < 0 && tunnelAlong(net, cmd.c)) return no('There is already a tunnel there.');
       // (the same road drawn twice, say, when a slow connection hid the first: both were built, one on top of the other)
@@ -903,7 +919,11 @@ function applyHere(w: World, cmd: Command, who: string, now: number): Result {
       w.tunnelStaysDown = staysDown;
       net.halves = new Map();
       const upgrade = lv >= 0 && surface(cmd.type) ? watchUpgrade(w, cmd.c, cmd.type, lv) : null;
-      const made = w.addStacked(cmd.c, cmd.type, lv, 1, cmd.bridge, !!cmd.single, lanes), halves = net.halves;
+      // (tidying round it touches only roads this player may change: see tieEnds)
+      w.mayChangeRoad = (s) => mayClearRoad(w, s.owner, who);
+      let made: number[];
+      try { made = w.addStacked(cmd.c, cmd.type, lv, 1, cmd.bridge, !!cmd.single, lanes); } finally { w.mayChangeRoad = null; }
+      const halves = net.halves;
       const unUpgrade = upgrade?.() ?? null;
       net.halves = null;
       w.tunnelStaysDown = false;
@@ -1101,8 +1121,9 @@ function applyHere(w: World, cmd: Command, who: string, now: number): Result {
       if (!hit) return no('Tap a road.');
       if (!mayClearRoad(w, hit.seg.owner, who)) return no(hit.seg.owner ? 'Only the player who built a road can change it.' : MAP_ROAD_GUEST);
       if (cmd.t === 'oneway') {
-        if (net.stretch(hit.seg.id).some(({ seg }) => !mayClearRoad(w, seg.owner, who))) return no('Part of that road is someone else\'s, so it stays as it is.');
-        const r = w.cycleOneWay(hit.seg.id);
+        // (as far along it as it is theirs to change: a street drawn on from the end of someone else's used to be refused whole, "Part of that
+        // road is someone else's", docs/permissions-audit.md 9)
+        const r = w.cycleOneWay(hit.seg.id, (s) => mayClearRoad(w, s.owner, who));
         return 'error' in r ? no(r.error) : yes(r.text, r.undo);
       }
       const ch = w.laneChange(hit.seg.id, cmd.d > 0 ? 1 : -1);
@@ -1119,8 +1140,10 @@ function applyHere(w: World, cmd: Command, who: string, now: number): Result {
       const s = net.segs.get(cmd.seg);
       if (!s?.bridge) return no('No bridge to rebuild there.');
       if (!known(BRIDGES, cmd.style)) return no('No such bridge.');
-      const pieces = w.bridgeCrossing(s.id), name = BRIDGES[cmd.style].name.toLowerCase();
-      if (pieces.some((p) => !ownWork(w, p.owner, who))) return no('Someone else built that bridge: only the player who built a bridge (or a friend in their group) can rebuild it.');
+      // (the pieces of the crossing that are theirs: a bridge someone else's road carried on from the end of, over the last of the water, is
+      // theirs and stays as it is. It used to refuse the whole of their own bridge: docs/permissions-audit.md 16)
+      if (!ownWork(w, s.owner, who)) return no('Someone else built that bridge: only the player who built a bridge (or a friend in their group) can rebuild it.');
+      const pieces = w.bridgeCrossing(s.id).filter((p) => ownWork(w, p.owner, who)), name = BRIDGES[cmd.style].name.toLowerCase();
       if (s.bridge === cmd.style) return no(`It is a ${name} bridge already.`);
       const was = w.restyleCrossing(pieces, cmd.style);
       return yes(`Rebuilt as a ${name} bridge.`, () => {

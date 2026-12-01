@@ -62,9 +62,12 @@ function tieEnd(net: RoadNetwork, n: number, onto: (s: RSeg) => boolean): boolea
  * - Where it crossed a road a few metres from that road's end (or ran a few metres past its own crossing), the
  *   stub left poking out past the junction is cut off.
  * - Where one of its ends stops just short of a road (or an end of a road stops just short of it), they join.
+ * `mayChange`: the roads that were there which it may cut a stub off or stretch to meet it (in the shared world, those the player may change:
+ * a neighbour's dead end used to be welded onto a road drawn past it, joining it to theirs, and the player could then no longer move their
+ * own road or make a roundabout there, docs/permissions-audit.md 13).
  * Returns how many ends it tidied.
  */
-export function tieEnds(net: RoadNetwork, type: RoadTypeId, oldSegs: Set<number>, oldNodes: Set<number>): number {
+export function tieEnds(net: RoadNetwork, type: RoadTypeId, oldSegs: Set<number>, oldNodes: Set<number>, mayChange: (s: RSeg) => boolean = () => true): number {
   if (!TIES.has(type)) return 0;
   let tied = 0;
   const fresh = () => [...net.segs.values()].filter((s) => !oldSegs.has(s.id));
@@ -77,7 +80,7 @@ export function tieEnds(net: RoadNetwork, type: RoadTypeId, oldSegs: Set<number>
     const reach = Math.max(...at.map((s) => net.halfWidth(s))) + TIE_GAP;
     const stub = (s: RSeg) => { const end = s.a === n ? s.b : s.a; return TIES.has(s.type) && net.segsAt(end).length === 1 && cubicLength(net.cubic(s)) <= reach; };
     for (const s of at) {
-      if (!stub(s)) continue;
+      if (!stub(s) || (oldSegs.has(s.id) && !mayChange(s))) continue;
       const dir = outward(net, s, s.a === n ? s.b : s.a);
       // (and the road it is the end of carries on past the junction: a short road drawn across another stays whole)
       const through = at.some((o) => o !== s && o.type === s.type && !stub(o) && (() => { const d = outward(net, o, n); return d.x * dir.x + d.y * dir.y > 0.9; })());
@@ -96,7 +99,7 @@ export function tieEnds(net: RoadNetwork, type: RoadTypeId, oldSegs: Set<number>
     const xs = [c.p0.x, c.p1.x, c.p2.x, c.p3.x], ys = [c.p0.y, c.p1.y, c.p2.y, c.p3.y];
     for (const o of net.segsIn(Math.min(...xs) - r, Math.min(...ys) - r, Math.max(...xs) + r, Math.max(...ys) + r)) for (const e of [o.a, o.b]) if (oldNodes.has(e) && net.segsAt(e).length === 1) near.add(e);
   }
-  for (const n of near) if (tieEnd(net, n, (s) => !oldSegs.has(s.id))) tied++;
+  for (const n of near) if (net.segsAt(n).every(mayChange) && tieEnd(net, n, (s) => !oldSegs.has(s.id))) tied++;
   return tied;
 }
 
