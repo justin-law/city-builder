@@ -1,34 +1,29 @@
 # One More Lane
 
-**A multiplayer city builder on a map of the whole Earth, where every car is a real driver and "just one more lane" always fixes traffic. For a while.**
+**A multiplayer city builder on a map of the whole Earth, where every car is a real driver.**
 
-Everyone builds on one persistent shared world that never resets. Draw streets, avenues and highways, zone them, and the city grows
-by itself: homes, shops, offices and towers go up, and thousands of simulated drivers commute, run errands, look for parking and jam
-the roads you gave them. Name your town, grow it into a metro, run buses, trams and subways, and watch it from street level or from
-orbit. It runs in the browser (desktop and phone), with no install.
+Everyone builds one shared world that never resets. Lay roads, zone them, and watch the city grow and the traffic come.
 
 ### ▶ [Play it live](https://city-builder-production-ec35.up.railway.app)
-
-New players start at once as a guest on empty land of their own; making an account keeps what you built.
 
 ## Screenshots
 
 All taken on the live server.
 
-![Midtown New York, a dense grid of towers and blocks](docs/screenshots/new-york.jpg)
-*New York: downtown grown from zoned streets, with towers clustering where the city is busiest.*
+![Downtown New York, a dense grid of towers and blocks](docs/screenshots/new-york.jpg)
+*New York's downtown, grown from zoned streets.*
 
-![Brooklyn across the East River from Lower Manhattan, with bridges and a park](docs/screenshots/brooklyn.jpg)
-*Brooklyn and Williamsburg across the East River from Downtown Manhattan: thousands of rowhouse lots, bridges and highways.*
+![Brooklyn across the East River from Downtown Manhattan](docs/screenshots/brooklyn.jpg)
+*Brooklyn and Williamsburg across the East River.*
 
-![Hong Kong island's waterfront skyline with Kowloon across the harbour](docs/screenshots/hong-kong.jpg)
-*Hong Kong and Kowloon: tower districts on real coastlines, with a highway interchange on the waterfront.*
+![Belém's riverfront: brick homes and shops on a street grid beside the water](docs/screenshots/belem.jpg)
+*Belém, Brazil: a riverfront neighbourhood on the Amazon estuary.*
 
 ![The globe with player-named cities marked](docs/screenshots/globe.jpg)
-*Zoom out and the map becomes the globe, with every player-named city on it; zoom back in anywhere to build.*
+*Zoom out to the globe, with every player-named city on it.*
 
 ![The Build menu open over New York](docs/screenshots/build-menu.jpg)
-*The Build menu: start with a street and some zones, then on to transit, services, utilities, leisure and hand-placed buildings.*
+*The Build menu: roads, zones, transit, services and more.*
 
 ## What's in it
 
