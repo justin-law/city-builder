@@ -272,11 +272,11 @@ export function cleanName(name: unknown): string | null {
 }
 
 /**
- * The most pieces one stroke of road is sent as (a road command's `then`, and its first piece): 4.8 km of road,
+ * The most pieces one stroke of road is sent as (a road command's `then`, and its first piece): 10.8 km of road,
  * about the most that can be drawn across the screen at the furthest zoom the build tools work at (input/buildZoom.ts).
  * The client puts its tools away further out than that; this is the server's own check, for a client that doesn't.
  */
-export const STROKE_MAX = 18;
+export const STROKE_MAX = 27;
 /** What a road stroke too long for one edit is told. */
 export const STROKE_TOO_LONG = `Too long: draw it in stretches of up to ${(STROKE_MAX * SHARED_MAX_ROAD) / 1000} km.`;
 
