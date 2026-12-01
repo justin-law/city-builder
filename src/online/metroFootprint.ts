@@ -14,7 +14,15 @@ export function commandFootprint(cmd: Command, w?: World | null): V2[] {
   switch (cmd.t) {
     case 'road': return [cmd.c, ...(Array.isArray(cmd.then) ? cmd.then : [])].flatMap((c) => (c && c.p0 && c.p3 ? alongCurve(c) : []));
     case 'connect': return Array.isArray(cmd.picks) ? cmd.picks : [];
-    case 'route': return Array.isArray(cmd.stops) ? cmd.stops : [];
+    case 'route': {
+      // (a line's stops, and its stops in each of its runs here, not where it crosses a border)
+      const runs = Array.isArray(cmd.runs) ? cmd.runs.flatMap((r) => (r && Array.isArray(r.stops) ? r.stops.filter((_, k) => !(Array.isArray(r.edges) && r.edges[k])) : [])) : [];
+      const pts = [...(Array.isArray(cmd.stops) ? cmd.stops : []), ...runs];
+      // (a line changed: only its new stops. Those it had stay where they were, metro or not)
+      const d = cmd.drop, old = d && w ? w.routes.filter((r) => (typeof d.key === 'string' ? r.span?.key === d.key : !r.span && r.id === d.id)) : [];
+      const had = [...(Array.isArray(cmd.was) ? cmd.was : []), ...old.flatMap((r) => [...r.stops, ...(r.span?.stops ?? [])])];
+      return had.length ? pts.filter((p) => !p || !had.some((q) => q && Math.hypot(q.x - p.x, q.y - p.y) < 15)) : pts;
+    }
     case 'sculpt': case 'plants': {
       const r = Math.min(500, Math.max(0, Number(cmd.r) || 0)), out: V2[] = [];
       for (const p of Array.isArray(cmd.pts) ? cmd.pts : []) {

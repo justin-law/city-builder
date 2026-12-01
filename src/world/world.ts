@@ -70,11 +70,18 @@ export interface BusRoute {
   under?: number[];
   /** Online: the player who opened it (and pays for it). */
   owner?: string;
+  /**
+   * The shared world: this is one piece of a line that goes across cell borders (online/lineSpan.ts). Every piece has the same
+   * key; `part` is its place along the line, of `parts`. `stops`: the stops the player chose, all of them, in this cell's metres
+   * (some are in other cells), and `shuttle`, whether the whole line is a Line or a loop (each piece runs end to end and back).
+   * A railway's piece runs as a loop, out and back: its first `run` stops are the way out.
+   */
+  span?: { key: string; part: number; parts: number; stops: V2[]; shuttle?: boolean; run?: number };
 }
 
 /** Buildings placed by hand snap flush to a neighbour along the same road when an edge comes within this many metres. */
 const SNAP = 6;
-const ROUTE_COLORS = ['#2f63b8', '#2f9e5a', '#e8742a', '#8a63c9', '#d63a2f', '#1fa3a3'];
+export const ROUTE_COLORS = ['#2f63b8', '#2f9e5a', '#e8742a', '#8a63c9', '#d63a2f', '#1fa3a3'];
 
 /** Everything the player builds: roads and buildings (main thread). */
 /** The most road (metres) one click of the bulldozer removes, and the shortest stub it will leave beside it. */

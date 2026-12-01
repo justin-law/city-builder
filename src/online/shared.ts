@@ -5,9 +5,9 @@ import type { RSeg } from '../net/network';
 import { joinsRoads } from '../net/tieEnds';
 import { blocked, centreOf, handPlacedInWay, isHome, KINDS, lotCorners, portFill, reattach, ROADLESS, type Building, type BuildingKind } from '../world/buildings';
 import { alongRoads, reachOf, surface } from '../world/overlaps';
-import { MODES, modeOf, openLine, shapeNote, stationSite, transitRoad, vehicleWord, type Mode } from '../world/trams';
+import { MODES, modeOf, openLine, outAndBack, shapeNote, stationSite, transitRoad, vehicleWord, type Mode } from '../world/trams';
 import type { RoadNetwork } from '../net/network';
-import type { BusRoute, World } from '../world/world';
+import { ROUTE_COLORS, type BusRoute, type World } from '../world/world';
 import { setZone, zoneable, zoneNote, zoneOf, ZONE_ORDER, ZONES, zoneStretch, type ZoneId } from '../world/zoning';
 import { SIZES, sizesOf, type SizeId } from '../world/sizes';
 import { nearOf, plantUse, SUPPLY, supplyMult, wealthyNeeds, type PlantUtility, type Utility } from '../world/living';
@@ -311,6 +311,8 @@ export function energyCost(cmd: Command): number | null {
     case 'zone': return cmd.zone ? 1 : 0;
     case 'place': return known(SHARED_PLACE_COST, cmd.kind) ? Math.max(1, Math.round(SHARED_PLACE_COST[cmd.kind]! * SIZE_ENERGY[placeSize(cmd) ?? 'medium'])) : null;
     case 'route': {
+      // (changing a line already open: as a stop added to it, or taken away)
+      if (cmd.relink !== undefined) return Array.isArray(cmd.stops) && cmd.stops.length ? 1 : 0;
       const mode = modeOf(cmd), n = Array.isArray(cmd.stops) ? cmd.stops.length : 0;
       return mode === 'bus' || mode === 'tram' ? SHARED_LINE_COST[mode] : Math.max(2, n) * SHARED_LINE_COST.perStation;
     }
@@ -520,6 +522,113 @@ export function ownsBuilding(w: World, b: Building, who: string): boolean {
   return ownWork(w, buildingOwner(w, b), who);
 }
 
+/** How far along a border a line looks for a street across it, from where it was drawn across (metres). */
+export const BORDER_REACH = 2000;
+
+/**
+ * Where a line crossing a border at p (in this cell's metres, on its edge: `edge` is the coordinate that is the border's) stops on
+ * this side: the end of a street across the border nearest p (a road cut at the border ends at the same point of the plane on both
+ * sides, so both sides find the same one). A subway or a railway crosses where it was drawn.
+ */
+function borderStop(net: RoadNetwork, p: V2, edge: 'x' | 'y', metro: boolean): V2 | null {
+  if (metro) return p;
+  let best: V2 | null = null, bd = BORDER_REACH;
+  for (const n of net.nodes.values()) {
+    if (Math.abs(n[edge] - p[edge]) > 2 || n.level !== 0) continue;
+    const d = Math.hypot(n.x - p.x, n.y - p.y);
+    if (d < bd && net.segsAt(n.id).some(transitRoad)) { bd = d; best = { x: n.x, y: n.y }; }
+  }
+  return best;
+}
+
+/** A line's name and colour, if it is one a line could have (a browser sends them back when it changes a line). */
+function goodLabel(l: { name?: unknown; color?: unknown } | undefined): { name: string; color: string } | null {
+  return l && typeof l.name === 'string' && /^(Route|Tram|Subway|Railway) \d{1,6}$/.test(l.name) && typeof l.color === 'string' && ROUTE_COLORS.includes(l.color) ? { name: l.name, color: l.color } : null;
+}
+
+/**
+ * Open a line, or (from the front, `drop`) change one by putting a new one in its place: across a border, as this cell's pieces of
+ * it (`runs`: online/lineSpan.ts). Every piece is a Line, end to end and back, but a railway's, which runs out and back as a loop.
+ */
+function applyRoute(w: World, cmd: Extract<Command, { t: 'route' }>, who: string): Result {
+  const net = w.net, mode = modeOf(cmd), what = MODES[mode].line, rail = mode === 'rail', metro = rail || mode === 'metro';
+  // The line being replaced: its pieces here that this player may change. (Another's piece with the same key is left alone.)
+  const d = cmd.drop && typeof cmd.drop === 'object' ? cmd.drop : null;
+  const matched = d ? w.routes.filter((r) => (typeof d.key === 'string' ? r.span?.key === d.key : !r.span && r.id === d.id)) : [];
+  const gone = matched.filter((r) => !lineLock(w, r, who));
+  if (matched.length && !gone.length) return no(lineLock(w, matched[0], who)!);
+  const label = goodLabel(cmd.label) ?? (gone[0] ? { name: gone[0].name, color: gone[0].color } : null);
+  const was = w.routes.slice(), made: BusRoute[] = [];
+  // (undone: the new pieces go, and the old ones come back, whatever else has opened since)
+  const restore = () => {
+    if (made.some((r) => !w.routes.includes(r))) return 'That line has changed since.';
+    w.routes = [...w.routes.filter((r) => !made.includes(r)), ...gone.filter((r) => !w.routes.includes(r))];
+    return null;
+  };
+  const runs = Array.isArray(cmd.runs) ? cmd.runs : null;
+  if (!runs && d && Array.isArray(cmd.stops) && !cmd.stops.length) {
+    // (discontinued: this cell's pieces of it go)
+    w.routes = w.routes.filter((r) => !gone.includes(r));
+    return yes(gone.length ? `${gone[0].name} discontinued.` : '', restore);
+  }
+  const lines = new Set(w.routes.filter((r) => r.owner === who && !gone.includes(r)).map((r) => r.span?.key ?? r.id));
+  if (lines.size >= SHARED_MAX_ROUTES) return no(`You already run ${SHARED_MAX_ROUTES} lines.`);
+  /** A stop the player chose, on this side: on a street, or for a station beside one. */
+  const stopAt = (p: V2, near: V2[]): V2 | string => {
+    if (metro) {
+      const q = stationSite(net, p);
+      if (!q) return 'Stations go beside the road, not on it: there is no room there.';
+      if (near.some((s) => Math.hypot(s.x - q.x, s.y - q.y) < 150)) return 'Stations have to be 150 m apart or more.';
+      return q;
+    }
+    const hit = net.nearestSeg(p, 12, transitRoad);
+    return hit ? hit.pt : `${mode === 'tram' ? 'Tram' : 'Bus'} stops go on streets, avenues and stroads`;
+  };
+  const fail = (text: string) => { w.routes = was; return no(text); };
+  if (runs) {
+    const span = cmd.span;
+    if (!span || typeof span.key !== 'string' || !Array.isArray(span.stops) || span.stops.length > 24 || !span.stops.every(finite) || runs.length > 24) return no('That did not work.');
+    for (const run of runs) {
+      if (!run || !Array.isArray(run.stops) || run.stops.length < 2 || run.stops.length > 26 || !run.stops.every(finite) || !Array.isArray(run.edges)) return fail(`A ${what} needs between 2 and 24 stops.`);
+      const stops: V2[] = [];
+      for (let k = 0; k < run.stops.length; k++) {
+        const edge = run.edges[k], p = run.stops[k];
+        const q = edge === 'x' || edge === 'y' ? borderStop(net, p, edge, metro) : stopAt(p, stops);
+        if (!q) return fail(`No street goes across the border within ${BORDER_REACH / 1000} km of where this ${what} does. Build one across first.`);
+        if (typeof q === 'string') return fail(q);
+        if (!stops.length || Math.hypot(stops[stops.length - 1].x - q.x, stops[stops.length - 1].y - q.y) > 1) stops.push(q);
+      }
+      if (stops.length < 2) continue;
+      // (a railway can't be a Line: it runs out and back as a loop, calling at every station both ways)
+      const r = w.addRoute(rail ? outAndBack(stops) : stops, lineVehicles(stops, mode, net, !rail), mode === 'tram', metro, rail, !rail);
+      r.owner = who;
+      r.span = { key: span.key, part: Number(run.part) | 0, parts: Math.max(1, Number(span.parts) | 0), stops: span.stops, ...(span.shuttle ? { shuttle: true } : {}), ...(rail ? { run: stops.length } : {}) };
+      made.push(r);
+    }
+    if (!made.length) return fail(`A ${what} needs between 2 and 24 stops.`);
+  } else {
+    if (!Array.isArray(cmd.stops) || cmd.stops.length < 2 || cmd.stops.length > 24 || !cmd.stops.every(finite)) return no(`A ${what} needs between 2 and 24 stops.`);
+    const stops: V2[] = [];
+    for (const p of cmd.stops) {
+      const q = stopAt(p, stops);
+      if (typeof q === 'string') return no(q);
+      stops.push(q);
+    }
+    const shuttle = mode !== 'rail' && !!cmd.shuttle;
+    const r = w.addRoute(stops, lineVehicles(stops, mode, net, shuttle), mode === 'tram', metro, rail, shuttle);
+    r.owner = who;
+    made.push(r);
+  }
+  // (one name and colour for every piece: the line's, if it had one, or the first piece's)
+  const first = made[0], named = label ?? { name: first.name, color: first.color };
+  for (const r of made) { r.name = named.name; r.color = named.color; }
+  w.routes = w.routes.filter((r) => !gone.includes(r));
+  const n = made.reduce((m, r) => m + r.buses, 0), count = cmd.span?.stops.length ?? first.stops.length;
+  const text = gone.length ? `${named.name}: ${count} ${MODES[mode].stop}s now.`
+    : `${named.name} opened: ${count} ${MODES[mode].stop}s, ${n} ${vehicleWord(mode, n)}${runs ? ' on this side of the border' : cmd.shuttle && mode !== 'rail' ? ', running end to end and back' : ''}.`;
+  return { ok: true, text, undo: restore, line: named };
+}
+
 /**
  * Why `who` can't change this line (stops, vehicles, discontinuing it), or null if they may: as for bulldozing
  * (mayClear), their own, and signed in, a guest's.
@@ -546,7 +655,9 @@ export function lineAt(w: World, p: V2): BusRoute | undefined {
 /** A line as its place card shows it (protocol.ts LineInfo). */
 export function lineInfo(w: World, r: BusRoute, who: string) {
   const why = lineLock(w, r, who);
-  return { id: r.id, name: r.name, color: r.color, mode: modeOf(r), stops: r.stops.length, vehicles: r.buses, max: SHARED_MAX_VEHICLES, edit: !why, ...(r.shuttle ? { shuttle: true } : {}), ...(why ? { why } : {}) };
+  // (a piece of a line across a border: the line's stops and shape; the browser adds up its vehicles from every piece it has)
+  const shuttle = r.span ? !!r.span.shuttle : !!r.shuttle;
+  return { id: r.id, name: r.name, color: r.color, mode: modeOf(r), stops: r.span ? r.span.stops.length : r.stops.length, vehicles: r.buses, max: SHARED_MAX_VEHICLES, edit: !why, ...(shuttle ? { shuttle: true } : {}), ...(why ? { why } : {}) };
 }
 
 /** The side key (l / r) of a zoning side (1 = right of a→b, -1 = left). */
@@ -946,39 +1057,15 @@ function applyHere(w: World, cmd: Command, who: string, now: number): Result {
         return null;
       });
     }
-    case 'route': {
-      const mode = modeOf(cmd), what = MODES[mode].line, rail = mode === 'rail', metro = rail || mode === 'metro';
-      if (!Array.isArray(cmd.stops) || cmd.stops.length < 2 || cmd.stops.length > 24 || !cmd.stops.every(finite)) return no(`A ${what} needs between 2 and 24 stops.`);
-      if (w.routes.filter((r) => r.owner === who).length >= SHARED_MAX_ROUTES) return no(`You already run ${SHARED_MAX_ROUTES} lines.`);
-      const stops: V2[] = [];
-      for (const p of cmd.stops) {
-        if (metro) { // (stations need no road, and stand beside one rather than on it)
-          const q = stationSite(net, p);
-          if (!q) return no('Stations go beside the road, not on it: there is no room there.');
-          if (stops.some((s) => Math.hypot(s.x - q.x, s.y - q.y) < 150)) return no('Stations have to be 150 m apart or more.');
-          stops.push(q);
-          continue;
-        }
-        const hit = net.nearestSeg(p, 12, transitRoad);
-        if (!hit) return no(`${mode === 'tram' ? 'Tram' : 'Bus'} stops go on streets, avenues and stroads`);
-        stops.push(hit.pt);
-      }
-      const shuttle = mode !== 'rail' && !!cmd.shuttle;
-      const buses = lineVehicles(stops, mode, net, shuttle);
-      const r = w.addRoute(stops, buses, mode === 'tram', metro, rail, shuttle);
-      r.owner = who;
-      return yes(`${r.name} opened: ${stops.length} ${MODES[mode].stop}s, ${buses} ${vehicleWord(mode, buses)}${shuttle ? ', running end to end and back' : ''}.`, () => {
-        if (!w.routes.includes(r)) return 'That route is already gone.';
-        w.removeRoute(r.id);
-        return null;
-      });
-    }
+    case 'route': return applyRoute(w, cmd, who);
     case 'stop': case 'bus': {
       const r = w.routes.find((x) => x.id === cmd.route);
       if (!r) return no('No such route.');
       const lock = lineLock(w, r, who);
       if (lock) return no(lock);
       const mode = modeOf(r), m = MODES[mode];
+      // (a piece of a line across a border changes as the whole line does: the browser sends that as a new route, relinked)
+      if (r.span && (cmd.t === 'stop' || cmd.act === 'loop' || cmd.act === 'shuttle')) return no(`${r.name} goes across a border: reload the page to change it.`);
       if (cmd.t === 'stop') {
         if (!finite(cmd.p)) return no('Tap a road.');
         const was = r.stops, err = w.editStop(r, cmd.p, !!cmd.add);

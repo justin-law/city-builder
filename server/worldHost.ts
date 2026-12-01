@@ -69,7 +69,7 @@ import { drawingSuspect } from '../src/online/moderation';
 import { Moderation } from './moderation';
 import { KINDS, towerScaleNow } from '../src/world/buildings';
 import { FOUND_CELL, type FoundPlayer, type PlaceInfo } from '../src/online/protocol';
-import type { Command } from '../src/online/commands';
+import type { Command, LineLabel } from '../src/online/commands';
 import type { V2 } from '../src/net/geometry';
 import { adoptPieces } from '../src/world/borderCut';
 import type { CellPieces } from '../src/world/nycPlane';
@@ -1107,7 +1107,7 @@ export function createWorldHost(o: HostOptions) {
   function whereOf(cmd: import('../src/online/commands').Command): { x: number; y: number } | null {
     if ('p' in cmd && cmd.p) return cmd.p;
     if (cmd.t === 'road') return { x: (cmd.c.p0.x + cmd.c.p3.x) / 2, y: (cmd.c.p0.y + cmd.c.p3.y) / 2 };
-    if (cmd.t === 'route') return cmd.stops[0] ?? null;
+    if (cmd.t === 'route') return cmd.stops[0] ?? cmd.runs?.[0]?.stops[0] ?? null;
     if (cmd.t === 'bus') return world.routes.find((r) => r.id === cmd.route)?.stops[0] ?? null;
     if (cmd.t === 'blueprint') return cmd.items[0] ? whereOf(cmd.items[0]) : null;
     if (cmd.t === 'sculpt') return cmd.pts[0] ?? null;
@@ -1430,13 +1430,13 @@ export function createWorldHost(o: HostOptions) {
    * Try this world's piece of an edit. It stands on this world's roads from here, as nothing is sent or simulated until it is
    * settled: commit tells everyone, abort takes it back. One at a time (the front holds a lock per cell).
    */
-  function prepare(who: { id: string; guest: boolean; name: string }, cmd: Command, ends: V2[] = []): { ok: boolean; text: string; /** it can be taken back (undoEdit), once it stands */ undo?: boolean } {
+  function prepare(who: { id: string; guest: boolean; name: string }, cmd: Command, ends: V2[] = []): { ok: boolean; text: string; /** it can be taken back (undoEdit), once it stands */ undo?: boolean; /** a line opened: its name and colour, for the other cells' pieces of it */ line?: LineLabel } {
     names.set(who.id, who.name);
     const told: FromServer[] = [], tried = attempt(who, cmd, 0, (m) => told.push(m));
     if (!tried) { const r = told.find((m) => m.type === 'result'); return { ok: false, text: r?.type === 'result' ? r.text : 'That did not work.' }; }
     if (!tried.r.ok) { roadsLeftChanged(); return { ok: false, text: tried.r.text }; }
     held = { who, tried, ends };
-    return { ok: true, text: tried.r.text, undo: !!tried.r.undo };
+    return { ok: true, text: tried.r.text, undo: !!tried.r.undo, ...(tried.r.line ? { line: tried.r.line } : {}) };
   }
   /** It stands: mark its ends on the border, and tell everyone. */
   function commit(): void {

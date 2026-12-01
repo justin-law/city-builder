@@ -19,7 +19,9 @@ import { windowWater } from './windowWater';
 import { MetroLock, type MetroRegion } from '../world/metroLock';
 import { workCache, withoutOwn, type WorkNear } from '../world/ownWork';
 import { commandFootprint } from './metroFootprint';
-import { clientRules } from './shared';
+import { clientRules, SHARED_MAX_VEHICLES } from './shared';
+import { insertStop, joinRuns } from './lineSpan';
+import { MODES, modeOf } from '../world/trams';
 
 /**
  * The whole Earth as one connection, as far as the rest of the browser can tell: it speaks the messages of a single server, on a
@@ -132,6 +134,8 @@ export class PlaneConnection {
   private fleetsDue = false;
   /** The metros near the cells in view, which only their owners build in: an edit in someone else's is refused here, before it is sent (the server says the same). */
   private metros = this.lockOf([]);
+  /** A piece of a line across a border (by its number in the merged world): the number of the line it is shown as. */
+  private shownAs = new Map<number, number>();
   /** Goes up whenever the metros near here change. */
   metrosVersion = 0;
   /**
@@ -218,6 +222,11 @@ export class PlaneConnection {
 
   /** An edit goes to the front in the window's metres, and a number in it back to its cell's own. */
   private edit(cmd: Command): void {
+    if (cmd.t === 'stop' || cmd.t === 'bus') {
+      const c = this.lineEdit(cmd);
+      if (typeof c === 'string') { this.on.message({ type: 'result', ok: false, text: c }); return; }
+      if (c) cmd = c;
+    }
     const barred = this.metros.refusal(commandFootprint(cmd), this.you, this.work);
     if (barred) { this.on.message({ type: 'result', ok: false, text: barred }); return; }
     const carry = (id: number) => { const s = splitId(id); return { id: s.id, cell: this.linkOfSlot(s.slot)?.id }; };
@@ -535,7 +544,7 @@ export class PlaneConnection {
         this.on.message({ type: 'photos', all: this.allPhotos() });
         return;
       }
-      case 'place': { const q = place(l.m, m), i = m.info; this.on.message({ ...m, ...q, info: { ...i, ...(i.line ? { line: { ...i.line, id: up(l.slot, i.line.id) } } : {}), ...(i.bridge ? { bridge: { ...i.bridge, seg: up(l.slot, i.bridge.seg) } } : {}) } }); return; }
+      case 'place': { const q = place(l.m, m), i = m.info; this.on.message({ ...m, ...q, info: { ...i, ...(i.line ? { line: this.lineCard(l, i.line) } : {}), ...(i.bridge ? { bridge: { ...i.bridge, seg: up(l.slot, i.bridge.seg) } } : {}) } }); return; }
       case 'where': { const q = place(l.m, m); this.on.message({ ...m, ...q }); return; }
       case 'activity': { if (l === this.primary()) this.on.message({ ...m, ...(m.hot ? { hot: { ...m.hot, ...place(l.m, m.hot) } } : {}) }); return; }
       case 'found': this.on.message({ ...m, players: m.players.map((p) => ({ ...p, cells: p.cells.map((c) => ({ ...c, ...place(l.m, c) })) })) }); return;
@@ -557,12 +566,25 @@ export class PlaneConnection {
 
   private ridesOut(): void {
     const rides: number[] = [], more: number[] = [], busy: number[] = [];
+    // (a line across a border: its pieces' figures added up, under the number it is shown by)
+    const at = new Map<number, number>();
     for (const l of this.links.values()) {
       const r = l.rides;
       if (!r) continue;
-      for (let k = 0; k + 2 < r.rides.length; k += 3) rides.push(up(l.slot, r.rides[k]), r.rides[k + 1], r.rides[k + 2]);
-      more.push(...(r.more ?? []));
-      busy.push(...(r.busy ?? []));
+      for (let k = 0, j = 0; k + 2 < r.rides.length; k += 3, j++) {
+        const id = up(l.slot, r.rides[k]), shown = this.shownAs.get(id) ?? id, x = at.get(shown);
+        const m3 = r.more ? r.more.slice(3 * j, 3 * j + 3) : null, b = r.busy?.[j];
+        if (x === undefined) {
+          at.set(shown, rides.length / 3);
+          rides.push(shown, r.rides[k + 1], r.rides[k + 2]);
+          if (m3) more.push(...m3);
+          if (b !== undefined) busy.push(b);
+          continue;
+        }
+        rides[3 * x + 1] += r.rides[k + 1]; rides[3 * x + 2] += r.rides[k + 2];
+        if (m3 && more.length >= 3 * x + 3) { more[3 * x] = Math.max(-1, Math.max(0, more[3 * x]) + Math.max(0, m3[0])); more[3 * x + 1] += m3[1]; more[3 * x + 2] += m3[2]; }
+        if (b !== undefined && busy.length > x) busy[x] += b;
+      }
     }
     this.on.message({ type: 'rides', rides, more, busy });
   }
@@ -659,7 +681,80 @@ export class PlaneConnection {
 
   private stamp<T extends { x: number; y: number }>(l: Link, s: T): T { return { ...s, ...place(l.m, s) }; }
   private inWindow(): Link[] { return this.orderedLinks().filter((l) => !l.leftAt); }
-  private allRoutes(): BusRoute[] { return this.inWindow().flatMap((l) => l.routes.map((r) => ({ ...r, id: up(l.slot, r.id), stops: r.stops.map((s) => place(l.m, s)) }))); }
+  /** A line as the game has it: in the window's metres, by its number in the merged world. */
+  private routeOut(l: Link, r: BusRoute): BusRoute {
+    return { ...r, id: up(l.slot, r.id), stops: r.stops.map((s) => place(l.m, s)), ...(r.span ? { span: { ...r.span, stops: r.span.stops.map((s) => place(l.m, s)) } } : {}) };
+  }
+  /** Every piece in view of the line with this key, in order along it. */
+  private piecesOf(key: string): { l: Link; r: BusRoute }[] {
+    return this.inWindow().flatMap((l) => l.routes.filter((r) => r.span?.key === key).map((r) => ({ l, r }))).sort((a, b) => a.r.span!.part - b.r.span!.part);
+  }
+  /**
+   * Every cell's lines. A line across a border is one line to the game, made of its pieces joined up (lineSpan.ts joinRuns), with
+   * all their vehicles, when every piece of it is in view; until then, its pieces as they are.
+   */
+  private allRoutes(): BusRoute[] {
+    const out: BusRoute[] = [], keys = new Set<string>();
+    this.shownAs = new Map();
+    for (const l of this.inWindow()) for (const r of l.routes) {
+      if (!r.span) { out.push(this.routeOut(l, r)); continue; }
+      if (keys.has(r.span.key)) continue;
+      keys.add(r.span.key);
+      const ps = this.piecesOf(r.span.key), first = ps[0], sp = first.r.span!;
+      if (ps.length !== sp.parts || ps.some((p, k) => p.r.span!.part !== k)) { for (const p of ps) out.push(this.routeOut(p.l, p.r)); continue; }
+      const id = up(first.l.slot, first.r.id);
+      for (const p of ps) this.shownAs.set(up(p.l.slot, p.r.id), id);
+      const runs = ps.map((p) => (p.r.span!.run ? p.r.stops.slice(0, p.r.span!.run) : p.r.stops).map((s) => place(p.l.m, s)));
+      const line = this.routeOut(first.l, first.r), shuttle = !!sp.shuttle && !first.r.rail;
+      out.push({ ...line, stops: joinRuns(runs, !shuttle), buses: ps.reduce((m, p) => m + p.r.buses, 0), ...(shuttle ? { shuttle: true } : { shuttle: undefined }) });
+    }
+    return out;
+  }
+
+  /** A line's card from its cell: as the line it is part of, if it goes across a border (all its vehicles, by the number it is shown by). */
+  private lineCard(l: Link, i: NonNullable<import('./protocol').PlaceInfo['line']>): NonNullable<import('./protocol').PlaceInfo['line']> {
+    const id = up(l.slot, i.id), r = l.routes.find((x) => x.id === i.id), key = r?.span?.key;
+    if (!key) return { ...i, id };
+    const ps = this.piecesOf(key);
+    return { ...i, id: this.shownAs.get(id) ?? id, vehicles: ps.reduce((m, p) => m + p.r.buses, 0) || i.vehicles, max: SHARED_MAX_VEHICLES * Math.max(1, ps.length) };
+  }
+
+  /**
+   * An edit of a line that goes across a border, or is about to (a stop added in another cell), as the front takes it: the whole
+   * line again, in place of the old (a route, `relink`). A vehicle more or fewer goes to one of its pieces. Undefined: send it as
+   * it is; a string: why not.
+   */
+  private lineEdit(cmd: Extract<Command, { t: 'stop' | 'bus' }>): Command | string | undefined {
+    const s = splitId(cmd.route), l = this.linkOfSlot(s.slot), r = l?.routes.find((x) => x.id === s.id);
+    if (!l || !r) return undefined;
+    const span = r.span, M = MODES[modeOf(r)];
+    if (!span && !(cmd.t === 'stop' && cmd.add && this.cellNameAt(cmd.p) !== l.id)) return undefined;
+    const stops = (span ? span.stops : r.stops).map((p) => place(l.m, p)), shuttle = span ? !!span.shuttle : !!r.shuttle;
+    const key = span ? span.key : `${l.id}#${r.id}`;
+    const relink = (next: V2[], line: boolean): Command => ({
+      t: 'route', stops: next, ...(r.rail ? { rail: true } : r.metro ? { metro: true } : r.tram ? { tram: true } : {}), ...(line && !r.rail ? { shuttle: true } : {}),
+      relink: key, was: stops, ...(shuttle ? { wasShuttle: true } : {}), label: { name: r.name, color: r.color },
+    });
+    if (cmd.t === 'stop') {
+      if (cmd.add) {
+        if (stops.length >= 24) return `A line can have 24 ${M.stop}s at most.`;
+        if (stops.some((q) => Math.hypot(q.x - cmd.p.x, q.y - cmd.p.y) < (r.metro ? 150 : 20))) return `There is already a ${M.stop} of this line here.`;
+        return relink(insertStop(stops, cmd.p, shuttle), shuttle);
+      }
+      const k = stops.reduce((b, q, i) => (Math.hypot(q.x - cmd.p.x, q.y - cmd.p.y) < Math.hypot(stops[b].x - cmd.p.x, stops[b].y - cmd.p.y) ? i : b), 0);
+      if (Math.hypot(stops[k].x - cmd.p.x, stops[k].y - cmd.p.y) > 25) return `Tap one of ${r.name}'s ${M.stop}s to remove it (not where it crosses a border).`;
+      if (stops.length <= 2) return `A line needs two ${M.stop}s. Discontinue it instead.`;
+      return relink(stops.filter((_, i) => i !== k), shuttle);
+    }
+    if (!span) return undefined;
+    if (cmd.act === 'delete') return relink([], shuttle);
+    if (cmd.act === 'loop' || cmd.act === 'shuttle') return r.rail ? 'A railway runs as a loop.' : relink(stops, cmd.act === 'shuttle');
+    // (one more: on the piece with the fewest; one fewer: off the piece with the most)
+    const ps = this.piecesOf(span.key), add = cmd.act === 'add';
+    const pick = ps.filter((p) => (add ? p.r.buses < SHARED_MAX_VEHICLES : p.r.buses > 1)).sort((a, b) => (add ? a.r.buses - b.r.buses : b.r.buses - a.r.buses))[0];
+    if (!pick) return add ? `${r.name} has as many ${M.many} as it can run.` : `A ${M.line} needs at least one ${M.one} on each side of a border. Discontinue it instead.`;
+    return { ...cmd, route: up(pick.l.slot, pick.r.id) };
+  }
   private allHills(): HillStamp[] { return this.inWindow().flatMap((l) => l.hills.map((s) => this.stamp(l, s))); }
   private allFoliage(): FoliageStamp[] { return this.inWindow().flatMap((l) => l.foliage.map((s) => this.stamp(l, s))); }
   private allPhotos(): PhotoMeta[] {

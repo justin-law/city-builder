@@ -1,7 +1,8 @@
 import { cubicLength, split, type Cubic, type V2 } from '../net/geometry';
 import { borderCrossings, cubicInCell, cubicOnPlane } from '../world/borderCut';
-import { cellAt, cellId, planeToCell, windowToPlane, type PlaneCell, type PlaneWindow } from '../world/plane';
-import type { Command } from './commands';
+import { cellAt, cellId, cellNamed, planeToCell, windowToPlane, type PlaneCell, type PlaneWindow } from '../world/plane';
+import type { Command, RouteAcross } from './commands';
+import { LOCAL_KEY, newSpanKey, SPAN_KEY, spanRuns } from './lineSpan';
 
 /**
  * An edit as a browser sends it, in its window's metres, turned into what each cell has to do, in that cell's own metres
@@ -101,10 +102,62 @@ export function routeEdit(cmd: Command, w: PlaneWindow, named: PlaneCell | null)
     }
     return { edits: [...by.values()].map(({ cell, pts }) => ({ cell, ends: [], cmd: { ...cmd, pts } })), atomic: false };
   }
+  if (cmd.t === 'route') return routeLine(cmd, w);
   const pts = pointsOf(cmd);
   if (!pts.every(finiteP)) return { error: 'Nowhere to do that.' };
   const cell = named ?? (pts.length ? cellOfPoint(pts[0]) : null);
   if (!cell) return { error: 'Which part of the world is that for?' };
-  if (pts.some((p) => cellId(cellOfPoint(p)) !== cellId(cell))) return { error: cmd.t === 'route' ? 'A line stays on one side of a border for now.' : 'That goes across a border: do it on one side at a time.' };
+  if (pts.some((p) => cellId(cellOfPoint(p)) !== cellId(cell))) return { error: 'That goes across a border: do it on one side at a time.' };
   return { edits: [{ cell, ends: [], cmd: mapPoints(cmd, inCell(cell)) }], atomic: false };
+}
+
+type RouteCmd = Extract<Command, { t: 'route' }>;
+
+/**
+ * A line, cut up by cell (lineSpan.ts). In one cell, and new, it goes there as it is. Across a border, each cell it goes through is
+ * given its runs, all under one key; an edit of a line (`relink`) goes to the cells it was in too, which drop their pieces of it.
+ * Every piece or none. What a browser sends of the front's own fields (runs, span, drop) is never passed on.
+ */
+function routeLine(cmd: RouteCmd, w: PlaneWindow, newKey = newSpanKey): Routed {
+  const stops = Array.isArray(cmd.stops) ? cmd.stops : null;
+  if (!stops || stops.length > 24 || !stops.every(finiteP)) return { error: 'A line has 24 stops at most.' };
+  const relink = typeof cmd.relink === 'string' && (SPAN_KEY.test(cmd.relink) || LOCAL_KEY.test(cmd.relink)) ? cmd.relink : undefined;
+  const rail = !!cmd.rail, shuttle = !!cmd.shuttle && !rail;
+  const base: RouteCmd = { t: 'route', stops: [], ...(rail ? { rail: true, metro: true } : cmd.metro ? { metro: true } : cmd.tram ? { tram: true } : {}), ...(shuttle ? { shuttle: true } : {}) };
+  const label = relink && cmd.label && typeof cmd.label.name === 'string' && typeof cmd.label.color === 'string' ? { label: { name: cmd.label.name.slice(0, 40), color: cmd.label.color.slice(0, 16) } } : {};
+  const toPlane = (p: V2) => windowToPlane(w, p), inCell = (c: PlaneCell) => (p: V2) => planeToCell(c, toPlane(p));
+  if (!relink && stops.length < 2) return { edits: [{ cell: cellAt(toPlane(stops[0] ?? { x: 0, y: 0 })), ends: [], cmd: { ...base, stops } }], atomic: false };
+  const runs = stops.length >= 2 ? spanRuns(stops.map(toPlane), shuttle) : [];
+  if (!relink && runs.length <= 1) { const c = cellAt(toPlane(stops[0])); return { edits: [{ cell: c, ends: [], cmd: { ...base, stops: stops.map(inCell(c)) } }], atomic: false }; }
+  // (the cells the line was in: a line of one cell says which; a line across borders, from where its stops were)
+  const local = relink ? LOCAL_KEY.exec(relink) : null;
+  const was = relink && !local && Array.isArray(cmd.was) && cmd.was.length >= 2 && cmd.was.length <= 24 && cmd.was.every(finiteP) ? cmd.was : [];
+  const old: PlaneCell[] = local ? [cellNamed(local[1])].filter((c): c is PlaneCell => !!c) : spanRuns(was.map(toPlane), !!cmd.wasShuttle && !rail).map((r) => r.cell);
+  const drop = (c: PlaneCell): RouteAcross['drop'] | undefined => (!relink ? undefined : local ? (local[1] === cellId(c) ? { id: Number(local[2]) } : undefined) : { key: relink });
+  const by = new Map<string, CellEdit>();
+  const edit = (c: PlaneCell): CellEdit => {
+    const id = cellId(c), had = by.get(id);
+    if (had) return had;
+    const d = drop(c), e: CellEdit = { cell: c, ends: [], cmd: { ...base, ...label, ...(d ? { drop: d } : {}) } };
+    by.set(id, e);
+    return e;
+  };
+  if (runs.length === 1) {
+    // (back in one cell: an ordinary line there)
+    const c = runs[0].cell, e = edit(c);
+    e.cmd = { ...e.cmd, stops: stops.map(inCell(c)) } as RouteCmd;
+  } else if (runs.length > 1) {
+    const key = relink && !local ? relink : newKey();
+    // (the cell of the first stop first: it names the line, and the others take its name)
+    edit(cellAt(toPlane(stops[0])));
+    runs.forEach((r, part) => {
+      const e = edit(r.cell), c = e.cmd as RouteCmd, put = inCell(r.cell);
+      const run = { stops: r.pts.map((q) => planeToCell(r.cell, q.p)), edges: r.pts.map((q) => q.edge ?? null), part };
+      e.cmd = { ...c, runs: [...(c.runs ?? []), run], span: { key, parts: runs.length, ...(shuttle ? { shuttle: true } : {}), stops: stops.map(put) } };
+    });
+  }
+  for (const c of old) edit(c);
+  const edits = [...by.values()].filter((e) => (e.cmd as RouteCmd).runs?.length || (e.cmd as RouteCmd).stops.length || (e.cmd as RouteCmd).drop);
+  if (!edits.length) return { error: 'That line is not there any more.' };
+  return { edits, atomic: edits.length > 1 };
 }

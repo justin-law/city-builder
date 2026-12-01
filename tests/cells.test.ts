@@ -130,9 +130,11 @@ describe('cutting an edit up by cell', () => {
     expect('error' in r && r.error).toMatch(/only just crosses/);
   });
 
-  it('keeps a line, and anything else that goes across, on one side', () => {
+  it('keeps a connection, and anything else that goes across but a road or a line, on one side', () => {
     const { w, c } = acrossBorder(0, 0);
-    expect('error' in routeEdit({ t: 'route', stops: [c.p0, c.p3] }, w, null)).toBe(true);
+    expect('error' in routeEdit({ t: 'connect', picks: [c.p0, c.p3], loops: false, scale: 1 }, w, null)).toBe(true);
+    // (a line goes across: transitCells.test.ts)
+    expect('error' in routeEdit({ t: 'route', stops: [c.p0, c.p3] }, w, null)).toBe(false);
   });
 
   it('sends a brush\'s dabs each to its own cell', () => {

@@ -31,6 +31,22 @@ import { isCommercial, setZone, zoneable, zoneNote, zoneOf, ZONES, zoneStretch, 
  * commands. The server checks it against the land rules and the player's
  * treasury, applies it to the one shared world, and sends everyone the result.
  */
+/** A line's name and colour, the same in every cell it goes through (lineSpan.ts). */
+export interface LineLabel { name: string; color: string }
+/**
+ * A line across cell borders (online/lineSpan.ts). From a browser: `relink`, the line this edit replaces (its span key, or for a
+ * line in one cell `<cell>#<number>`), with `was`, its stops as they were and `wasShuttle`, so the front knows the cells it is
+ * in; no stops at all discontinues it. From the front to one cell (windowEdit.ts routeEdit, which makes these and only these):
+ * `runs`, the pieces of the line in this cell, each with the points on a border (`edges`: which coordinate is the border's);
+ * `span`, what ties them to the rest; `drop`, the pieces of the old line here, to go; `label`, the line's name and colour.
+ */
+export interface RouteAcross {
+  relink?: string; was?: V2[]; wasShuttle?: boolean; label?: LineLabel;
+  runs?: { stops: V2[]; edges: ('x' | 'y' | null)[]; part: number }[];
+  span?: { key: string; parts: number; shuttle?: boolean; stops: V2[] };
+  drop?: { key?: string; id?: number };
+}
+
 export type Command =
   | { t: 'claim'; plot: number }
   | { t: 'unclaim'; plot: number }
@@ -54,7 +70,7 @@ export type Command =
   /** Ramps worked out between the roads at these points (an experiment: world/autoInterchange.ts). */
   | { t: 'connect'; picks: V2[]; loops: boolean; scale: number; lanes?: 1 | 2 }
   /** Open a line through these stops (`shuttle`: a subway Line, from the first station to the last and back, not a loop). */
-  | { t: 'route'; stops: V2[]; tram?: boolean; metro?: boolean; rail?: boolean; shuttle?: boolean }
+  | { t: 'route'; stops: V2[]; tram?: boolean; metro?: boolean; rail?: boolean; shuttle?: boolean } & RouteAcross
   /** One more or one fewer vehicle on a line, discontinue it, or set a subway line to Loop or to Line (`shuttle`). */
   | { t: 'bus'; route: number; act: 'add' | 'remove' | 'delete' | 'loop' | 'shuttle' }
   /** Add a stop to a route at p, or remove the stop there. */
@@ -92,7 +108,7 @@ export type SculptMode = 'raise' | 'lower' | 'flatten' | 'smooth' | 'fill' | 'di
  * What came of a command. `undo` takes it back and returns the money (or says
  * why it no longer can); it is called for the same player, a little later.
  */
-export type Result = { ok: true; text: string; undo?: () => string | null; terrain?: true; hills?: true; foliage?: true; /** buildings changed in a way their ids don't show: players need them again */ resend?: number[] } | { ok: false; text: string };
+export type Result = { ok: true; text: string; undo?: () => string | null; terrain?: true; hills?: true; foliage?: true; /** buildings changed in a way their ids don't show: players need them again */ resend?: number[]; /** a line opened across a border: its name and colour, for its pieces in the other cells */ line?: LineLabel } | { ok: false; text: string };
 const no = (text: string): Result => ({ ok: false, text });
 const yes = (text: string, undo?: () => string | null): Result => ({ ok: true, text, undo });
 

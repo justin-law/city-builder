@@ -1019,9 +1019,11 @@ export async function startFront(o: FrontOptions): Promise<Front> {
       const kept: string[] = [];
       for (let k = 0; k < r.edits.length; k++) {
         const a = await worlds[k].prepare({ who, cmd: r.edits[k].cmd, ends: r.edits[k].ends });
+        // (a line across a border: the first cell names it, and its pieces in the others take that name and colour)
+        if (a.ok && a.line) for (const e of r.edits.slice(k + 1)) if (e.cmd.t === 'route' && !e.cmd.label) e.cmd = { ...e.cmd, label: a.line };
         if (a.ok && a.undo) kept.push(worlds[k].id);
         if (!a.ok) { failed = a.text; if (!r.atomic && done) await worlds[k].call('abort').catch(() => {}); if (r.atomic) break; else continue; }
-        text = a.text;
+        if (!text || cmd.t !== 'route') text = a.text; // (a line: what the cell of its first stop said)
         done++;
         if (!r.atomic) await worlds[k].call('commit').catch(() => {});
       }
@@ -1035,6 +1037,7 @@ export async function startFront(o: FrontOptions): Promise<Front> {
       if (kept.length) l.undo.push({ at: Date.now(), shards: kept, cost: cost ?? 0 });
       if (l.undo.length > UNDO_KEEP) l.undo.shift();
       if (r.atomic && r.edits[0].cmd.t === 'road') text = `Road built across the border into the next part of the map.`;
+      if (r.atomic && cmd.t === 'route') text = text.replace(/ on this side of the border\.$/, ` in this part of the map, and it carries on across the border (${r.edits.length} parts in all).`);
       // (always an answer, if only an empty one, so the browser and the stress bots know the edit is done: a brush's dabs say nothing)
       tell(true, text);
       askForName(l, w, cmd);

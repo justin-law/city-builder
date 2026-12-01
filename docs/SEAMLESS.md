@@ -59,6 +59,17 @@ are in `docs/seamless/`.
 - **Traffic at a border** (`src/world/gates.ts`). Each cell's simulation is its own, so a border end is a place people come from and go to,
   and vanish at as if into a garage. It is not the same car on the other side. A road running on into empty land ends somewhere,
   and that end is a place to go too, so a new road has cars from the start.
+- **Lines across a border** (`src/online/lineSpan.ts`, `windowEdit.ts` routeEdit, `shared.ts` applyRoute, `planeConnection.ts`). A bus route,
+  tram, subway or railway can go across borders. The player draws one line; the front cuts it where its legs (straight, stop to stop)
+  cross a border, and each cell it goes through gets its runs of it, every piece or none. All the pieces have one key, name and colour
+  (`BusRoute.span`), and each has a stop on the border: for a bus or tram, at the end of the street across the border nearest where the
+  line crosses (within 2 km, or the line is refused and the player is told to build one), and for a subway or railway, at the crossing
+  itself. Each piece runs end to end and back (a railway's, out and back as a loop), so the vehicles of one side turn round at the
+  border stop. Riders change there: each cell's traffic is its own, so nobody rides through. Each side starts with vehicles for its own
+  length; one more or one fewer goes on the piece with the fewest or the most. The browser joins the pieces in view into one line
+  (its stops, vehicles and rides added up), and a change to it (a stop added or taken away, Loop or Line, discontinuing it) goes as
+  the whole line again in place of the old one (`relink`), which the front takes to every cell it was in or is now in. A stop added
+  to a line of one cell on the other side of a border makes it a line across. Undo takes the change back in every cell.
 - **One zoom** (`globeScreen.ts`, `globeView.ts`). Zooming out past the widest view fades to the globe at the same place and heading. Zooming
   all the way in on any point comes down there, with no reload.
 
@@ -72,7 +83,8 @@ are in `docs/seamless/`.
 
 ## What it does not do yet
 
-- A line, a blueprint or a connection stays on one side of a border, and says so. A road that crosses the same border twice in one
+- A blueprint or a connection stays on one side of a border, and says so. A line goes across (see above), but nobody rides through:
+  riders change at the border stop, and only the pieces of a line in view are joined into one on the map. A road that crosses the same border twice in one
   stroke has to be drawn in two.
 - A highway has no gate: traffic doesn't come and go at its border end.
 - New York's coast is hand-drawn and its neighbours' are OpenStreetMap, so the shore has a step at New York's border.
