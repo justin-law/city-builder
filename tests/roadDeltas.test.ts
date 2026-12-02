@@ -146,7 +146,7 @@ describe('road changes from the server, applied to the network in place', () => 
     const held = RoadNetwork.fromSnapshot(w.net.snapshot());
     held.version = 1;
     const lights = new Streetlights(), whole = new Streetlights();
-    const matrices = (l: Streetlights) => { const m = l.group.children[0] as unknown as { count: number; instanceMatrix: { array: ArrayLike<number> } }; return Array.from(m.instanceMatrix.array).slice(0, m.count * 16); };
+    const matrices = (l: Streetlights) => { const out = (l as unknown as { lit: { poles: { count: number; instanceMatrix: { array: ArrayLike<number> } } }[] }).lit.flatMap(({ poles: m }) => Array.from(m.instanceMatrix.array).slice(0, m.count * 16)); expect(out.length).toBeGreaterThan(0); return out; };
     lights.update(held.snapshot(), held);
     let version = 1;
     for (const d of revisions(w)) {

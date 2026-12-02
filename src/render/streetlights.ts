@@ -18,6 +18,8 @@ const POLE_H: Record<RoadTypeId, number> = { street: 6.5, avenue: 8, stroad: 8.5
 /** How far the arm reaches out over the road. */
 const ARM = 1.8;
 const POOL_R = 9;
+/** The squares of ground the lamps are drawn by, in metres. */
+const SQUARE = 512;
 
 /**
  * Utility poles with power and phone lines strung overhead along every street, where that is what a street looks like (the real-places
@@ -133,8 +135,10 @@ const poolMaterial = new THREE.ShaderMaterial({
 
 export class Streetlights {
   readonly group = new THREE.Group();
-  private poles: THREE.InstancedMesh | null = null;
-  private pools: THREE.InstancedMesh | null = null;
+  /** A pair (poles and pools of light) for each square of ground, so only the squares on screen are drawn. */
+  private lit: { x: number; y: number; poles: THREE.InstancedMesh; pools: THREE.InstancedMesh }[] = [];
+  /** The view the squares in the scene were last picked for ('': pick them again). */
+  private picked = '';
   private readonly poleGeo = poleGeometry();
   private readonly poolGeo = new THREE.PlaneGeometry(POOL_R * 2, POOL_R * 2).rotateX(-Math.PI / 2);
   private readonly poleMat = toonMaterial();
@@ -145,8 +149,10 @@ export class Streetlights {
 
   /** Place the lamps along the roads (call when the network changes). */
   update(net: NetSnapshot, log?: RoadNetwork): void {
-    for (const m of [this.poles, this.pools, this.utility, this.wires]) if (m) { this.group.remove(m); m.dispose(); }
+    for (const m of [...this.lit.flatMap((l) => [l.poles, l.pools]), this.utility, this.wires]) if (m) { this.group.remove(m); m.dispose(); }
     this.utility = this.wires = null;
+    this.lit = [];
+    this.picked = '';
     samplesFor(log);
     const idx = indexNet(net);
     const at: number[] = []; // x, y (2D), height, pole height, arm direction (x, y)
@@ -181,26 +187,33 @@ export class Streetlights {
       }
       for (const v of lamps) at.push(v);
     }
-    const n = at.length / 6;
-    this.poles = new THREE.InstancedMesh(this.poleGeo, this.poleMat, Math.max(1, n));
-    this.pools = new THREE.InstancedMesh(this.poolGeo, poolMaterial, Math.max(1, n));
-    this.poles.count = this.pools.count = n;
+    const squares = new Map<string, number[]>(); // (each square's lamps, as places in `at`)
+    for (let j = 0; j < at.length; j += 6) {
+      const key = `${Math.floor(at[j] / SQUARE)},${Math.floor(at[j + 1] / SQUARE)}`, list = squares.get(key);
+      if (list) list.push(j); else squares.set(key, [j]);
+    }
+    for (const [key, list] of squares) { const [i, j] = key.split(',').map(Number); this.light(at, list, (i + 0.5) * SQUARE, (j + 0.5) * SQUARE); }
+    if (poles.length) this.string(poles, spans);
+  }
+
+  /** One square's lamps. */
+  private light(at: number[], list: number[], cx: number, cy: number): void {
+    const n = list.length, poles = new THREE.InstancedMesh(this.poleGeo, this.poleMat, n), pools = new THREE.InstancedMesh(this.poolGeo, poolMaterial, n);
     const m = new THREE.Matrix4(), r = new THREE.Matrix4(), sc = new THREE.Matrix4();
     for (let k = 0; k < n; k++) {
-      const j = k * 6, x = at[j], y = at[j + 1], h = at[j + 2], H = at[j + 3], dx = at[j + 4], dy = at[j + 5];
+      const j = list[k], x = at[j], y = at[j + 1], h = at[j + 2], H = at[j + 3], dx = at[j + 4], dy = at[j + 5];
       // Turn the arm (+x) to point along (dx, dy) on the map: three.js direction (dx, -dy).
       r.makeRotationY(Math.atan2(dy, dx));
       sc.makeScale(H, H, H);
       m.multiplyMatrices(r, sc).setPosition(x, h, -y);
-      this.poles.setMatrixAt(k, m);
+      poles.setMatrixAt(k, m);
       const reach = ARM * H / 10;
       m.makeTranslation(x + dx * reach, h + 0.12, -(y + dy * reach));
-      this.pools.setMatrixAt(k, m);
+      pools.setMatrixAt(k, m);
     }
-    for (const mesh of [this.poles, this.pools]) { mesh.frustumCulled = false; mesh.instanceMatrix.needsUpdate = true; }
-    this.pools.renderOrder = 2; // after the ground shadows: light falls on shadow too
-    this.group.add(this.poles, this.pools);
-    if (poles.length) this.string(poles, spans);
+    for (const mesh of [poles, pools]) { mesh.instanceMatrix.needsUpdate = true; mesh.matrixAutoUpdate = false; mesh.computeBoundingSphere(); }
+    pools.renderOrder = 2; // after the ground shadows: light falls on shadow too
+    this.lit.push({ x: cx, y: cy, poles, pools }); // (into the scene when the view comes over it: see frame)
   }
 
   /** The utility poles and the wires between them (see WIRED). */
@@ -233,10 +246,23 @@ export class Streetlights {
     this.group.add(this.utility, this.wires);
   }
 
-  /** Per frame: pools only while it is dark; poles only near enough to see. */
-  frame(zoom: number): void {
-    if (this.pools) this.pools.visible = LOOK.uNight.value > 0.05;
-    if (this.poles) this.poles.visible = zoom < 700;
+  /**
+   * Per frame: pools only while it is dark; poles only near enough to see; and only the squares over the ground in view in the scene
+   * at all (three.js goes over everything in it every frame, hidden or not, and a city has hundreds of squares).
+   */
+  frame(zoom: number, view: { x0: number; x1: number; y0: number; y1: number }): void {
+    const gx = this.group.position.x, gy = -this.group.position.z, key = `${view.x0},${view.x1},${view.y0},${view.y1},${gx},${gy}`;
+    if (key !== this.picked) {
+      this.picked = key;
+      const h = SQUARE / 2 + 60;
+      for (const l of this.lit) {
+        const on = l.x + gx + h > view.x0 && l.x + gx - h < view.x1 && l.y + gy + h > view.y0 && l.y + gy - h < view.y1;
+        if (on === (l.poles.parent === this.group)) continue;
+        if (on) { this.group.add(l.poles, l.pools); l.poles.updateMatrixWorld(true); l.pools.updateMatrixWorld(true); } else this.group.remove(l.poles, l.pools);
+      }
+    }
+    const dark = LOOK.uNight.value > 0.05, near = zoom < 700;
+    for (const l of this.lit) { l.pools.visible = dark; l.poles.visible = near; }
     if (this.utility) this.utility.visible = zoom < 700;
     if (this.wires) this.wires.visible = zoom < WIRE_ZOOM;
   }

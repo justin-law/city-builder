@@ -43,7 +43,7 @@ import type { CitizenInfo } from './sim/citizens';
 import { buildZonePreview, markingMaterial, roadParts, zoneParts, segmentChunk, TrafficOverlay } from './render/roadMesh';
 import { ZONES } from './world/zoning';
 import { View } from './render/view';
-import { buildingLevel, closeUpLevel, DETAIL_DEFAULT, detailFactor, resolutionLevel, vehicleLevel } from './render/detail';
+import { AutoQuality, QUALITY, buildingLevel, closeUpLevel, DETAIL_DEFAULT, detailFactor, resolutionLevel, vehicleLevel } from './render/detail';
 import { Daylight, type DaylightMode } from './render/daylight';
 import { forgetUnusedSamples, Streetlights } from './render/streetlights';
 import { Life } from './render/life';
@@ -528,11 +528,15 @@ hud.graphics = (next) => (next ? view.nextGraphics() : view.graphics);
 // Zoomed-out detail (the slider in Settings, remembered in this browser): how far out each thing is still drawn.
 // The frame loop thins the picture out by `view.zoom / detailK`, so a lower setting thins it sooner (see render/detail.ts).
 let detail = DETAIL_DEFAULT, detailK = detailFactor(detail);
+/** Automatic quality: the step drawn at (see QUALITY in render/detail.ts). */
+const auto = new AutoQuality();
+let autoOn = true, autoSaid = false;
+try { autoOn = localStorage.getItem('autoQuality') !== '0'; } catch { /* (no storage) */ }
 try { const d = localStorage.getItem('detail'); if (d !== null && Number.isFinite(+d)) { detail = Math.max(0, Math.min(100, +d)); detailK = detailFactor(detail); } } catch { /* (no storage) */ }
 hud.detail = (v) => {
   if (v !== undefined && Number.isFinite(v)) {
     detail = Math.max(0, Math.min(100, v));
-    detailK = detailFactor(detail);
+    detailK = detailFactor(detail) * QUALITY[auto.step].detail;
     try { localStorage.setItem('detail', String(detail)); } catch { /* (no storage) */ }
     view.invalidate();
   }
@@ -547,19 +551,42 @@ const PHONE_BUILDING_REACH = matchMedia('(pointer: coarse)').matches ? 2 : 1;
 // Low leaves out the ground shadows and what is only there for the look: streetlights, people on the sidewalks,
 // smoke, ships, planes and trains, rooftop signs and lane lines; trees are the one-shape kind, cars the plainest.
 let low = false;
-view.onGraphics = (g) => {
-  low = g === 'low';
+/** Draw as the graphics level and the automatic step say. */
+function applyQuality(): void {
+  const q = QUALITY[auto.step];
+  low = view.graphics === 'low' || q.low;
   shadows.visible = !low;
   for (const o of [streetlights.group, life.group, freight.group, signs]) o.visible = !low;
   signsAt = -1; // (not kept up to date while hidden: see keepSigns)
   trees.cheap = low;
+  signals.group.visible = q.signals;
+  trees.group.visible = q.trees;
+  lots.setPlainShadows(view.graphics === 'medium');
+  view.setQualityScale(q.scale);
+  detailK = detailFactor(detail) * q.detail;
+  buildingLod = vehicleLod = 0; // (picked afresh: a level left only a little past its line would keep the plain buildings after the detail came back)
+  view.invalidate();
+}
+hud.autoQuality = (flip) => {
+  if (flip) {
+    autoOn = !autoOn;
+    auto.reset(performance.now());
+    applyQuality();
+    try { localStorage.setItem('autoQuality', autoOn ? '1' : '0'); } catch { /* (no storage) */ }
+  }
+  return autoOn;
+};
+view.onGraphics = (g) => {
+  auto.reset(performance.now());
+  applyQuality();
   // (the old 'graphics' key was written on every visit, so it holds High for anyone who never chose: only a level picked by hand counts)
   if (graphicsPicked) try { localStorage.setItem('graphicsPick', g); } catch { /* (no storage) */ }
 };
 let graphicsPicked = false;
 {
   let g: string | null = null;
-  try { g = localStorage.getItem('graphicsPick'); } catch { /* (no storage) */ }
+  // (Medium was never set by itself, so one kept from before graphicsPick was somebody's choice)
+  try { g = localStorage.getItem('graphicsPick') ?? (localStorage.getItem('graphics') === 'medium' ? 'medium' : null); } catch { /* (no storage) */ }
   view.setGraphics(g === 'high' || g === 'medium' || g === 'low' ? g : 'low');
   graphicsPicked = true;
 }
@@ -1586,6 +1613,8 @@ function slowFrameMs(): number {
 }
 const sunAt = new THREE.Vector3();
 let carsAt = 0;
+/** Was a picture drawn in the frame before this one, and where was the camera? (See AutoQuality.) */
+let drewLast = false, autoAt = { x: 0, y: 0, zoom: 0 };
 /**
  * The frame loop: whatever throws in a frame is logged (once for each kind of failure) and the next frame comes all the same, so one bad
  * thing can't stop the view (Easthollow, 23 November: a throw in the rooftop signs ended the loop, and the map stood still).
@@ -1629,7 +1658,8 @@ function frameBody(now: number) {
   }
   buildingLod = buildingLevel(ez / PHONE_BUILDING_REACH, buildingLod);
   if (lots.lod(buildingLod)) view.invalidate();
-  if (lots.pumpLod(3)) view.invalidate();
+  let busy = lots.pumpLod(3); // (is anything being built this frame?)
+  if (busy) view.invalidate();
   view.setResolutionLevel(resolutionLevel(ez, view.resLevel));
   water.scale.y = Math.max(1, view.zoom / 500); // the depth bands sit millimetres apart: spread them when seen from far away, or they flicker
   drawPlots();
@@ -1661,7 +1691,7 @@ function frameBody(now: number) {
   let pumped = roads.pump(VIEW_PUMP_MS, true);
   pumped = lots.pump(VIEW_PUMP_MS - (performance.now() - pumpAt), true) || pumped;
   if (pumped || roads.pump(4) || lots.pump(4)) view.invalidate();
-  else if (!near && lots.pumpDetail(4)) view.invalidate(); // (once everything in view shows something: the full detail, nearest first)
+  else if (!near && lots.pumpDetail(4)) { busy = true; view.invalidate(); } // (once everything in view shows something: the full detail, nearest first)
   keepSigns(performance.now()); // (the signs over the buildings drawn now: see drawSigns)
   trees.cheap = low && !view.streetSpare; // (Low's one-shape trees, unless a phone has shown in the street that it can afford more)
   if (!treesCarried() && trees.frame({ metresPerPixel: view.metresPerPixel / detailK, groundBounds: () => view.groundBounds() })) view.invalidate(); // plants the tiles coming into view and picks the detail for this zoom
@@ -1678,7 +1708,7 @@ function frameBody(now: number) {
   if (markingMaterial.uniforms.uWhiteLines.value !== whiteLines) { markingMaterial.uniforms.uWhiteLines.value = whiteLines; view.invalidate(); }
   if (SHADOW.uLight.value.distanceToSquared(sunAt) > 1e-5) { sunAt.copy(SHADOW.uLight.value); roads.sun(sunAt); lots.sun(sunAt); } // (the shadows' bounds follow the sun)
   if (!low) {
-    streetlights.frame(ez);
+    streetlights.frame(ez, view.groundBounds());
     life.frame(dt, moving, ez);
     freight.frame(dt, moving, ez);
   }
@@ -1686,12 +1716,22 @@ function frameBody(now: number) {
   const building = constructions.tick(now);
   // Cars moving on their own are drawn at most about 60 times a second (a 144 Hz screen drew every frame of the
   // whole city for them); the camera moving, a turn, dust and scaffolding still draw every frame.
-  const carsDue = moving && carsShown && now >= carsAt - 2; // (cars too far out to draw don't call for a picture at all)
+  const carsGap = 1000 / QUALITY[auto.step].cars, carsDue = moving && carsShown && now >= carsAt - 2; // (cars too far out to draw don't call for a picture at all)
+  // (frames drawn one after another, as fast as they can be: a fair measure of the computer's speed)
+  const panned = view.target.x !== autoAt.x || view.target.y !== autoAt.y || view.zoom !== autoAt.zoom;
+  autoAt = { x: view.target.x, y: view.target.y, zoom: view.zoom };
+  view.timeGpu = hud.fpsOn;
   if (view.frame(carsDue || wrecking || building || turning)) {
+    // (in the street on a phone its own pace steps the resolution: see View.streetPace)
+    if (autoOn && drewLast && !busy && !pumped && !near && !sceneryDue && !settling.length && !(view.street && LAZY) && document.visibilityState === 'visible' && auto.add(dt, now, panned)) {
+      applyQuality();
+      if (auto.step && !autoSaid) { autoSaid = true; hud.onMessage('Lowered the detail to keep the game smooth (Settings: Automatic quality).'); }
+    }
+    drewLast = true;
     frames++;
     view.streetPace(dt);
-    if (carsDue) carsAt = Math.max(carsAt + 1000 / 60, now - 1000 / 60);
-  }
+    if (carsDue) carsAt = Math.max(carsAt + carsGap, now - carsGap);
+  } else drewLast = false;
   if (plane) {
     const at = view.target;
     // (zooming counts as moving: zoomed out, a view brings thousands of buildings, and the rest can wait until it stops)
@@ -1705,7 +1745,7 @@ function frameBody(now: number) {
   if (now - hudT > 250) {
     hudT = now;
     const info = view.renderer.info.render;
-    hud.update({ fps, slowMs: slowFrameMs(), mainMs, simMs, calls: info.calls, tris: info.triangles });
+    hud.update({ fps, slowMs: slowFrameMs(), mainMs, simMs, calls: info.calls, tris: info.triangles, gpuMs: view.gpuMs, gpu: hud.fpsOn ? view.gpuName : '', step: auto.step });
     drawField();
     drawReach();
     minimap.draw();
@@ -1755,4 +1795,4 @@ if (sharedWorld) {
 }
 if (landing && globe) void globe.land();
 
-Object.assign(window, { game: { setRegion, setSnow: forceSnow, get lowRes() { return lowRes; }, get baseMap() { return baseMap; }, get overviews() { return overviews; }, get farRoads() { return farRoads; }, get realMap() { return realMap; }, get ground() { return ground; }, world, view, terrainChanged, tools, cars, buses, trams, trucks, water, waterMesh, hillMesh, drawPlots, drawZones, rebuilt, roads, lots, worker, hud, signals, trees, demolitions, constructions, minimap, daylight, streetlights, life, freight, globe: () => globe, plane: () => plane, waterAt: waterDepth } });
+Object.assign(window, { game: { setRegion, setSnow: forceSnow, get lowRes() { return lowRes; }, get baseMap() { return baseMap; }, get overviews() { return overviews; }, get farRoads() { return farRoads; }, get realMap() { return realMap; }, get ground() { return ground; }, world, view, auto, terrainChanged, tools, cars, buses, trams, trucks, water, waterMesh, hillMesh, drawPlots, drawZones, rebuilt, roads, lots, worker, hud, signals, trees, demolitions, constructions, minimap, daylight, streetlights, life, freight, globe: () => globe, plane: () => plane, waterAt: waterDepth } });

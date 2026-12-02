@@ -269,6 +269,7 @@ export class Hud {
         void this.newGameMenu(this.menuPage);
       }
       if (t.closest('[data-picture]')) { this.graphics?.(true); void this.newGameMenu(this.menuPage); }
+      if (t.closest('[data-auto]')) { this.autoQuality?.(true); void this.newGameMenu(this.menuPage); }
       if (t.closest('[data-fps]')) { this.showFps(!this.fpsOn); void this.newGameMenu(this.menuPage); }
       if (t.closest('[data-layer-reset]')) { rememberLayerReset(this.layerReset.enabled = !this.layerReset.enabled); void this.newGameMenu(this.menuPage); }
       if (t.closest('[data-leave]')) location.search = '';
@@ -446,6 +447,8 @@ export class Hud {
 
   /** The graphics level (see View.graphics). Called with true, steps to the next one first (set by main). */
   graphics: ((next?: boolean) => 'high' | 'medium' | 'low') | null = null;
+  /** Automatic quality (see render/detail.ts). Called with true, switches it first (set by main). */
+  autoQuality: ((flip?: boolean) => boolean) | null = null;
   /** Zoomed-out detail, 0 to 100 (see render/detail.ts). Called with a value, sets it first (set by main). */
   detail: ((value?: number) => number) | null = null;
   /** Zoom the camera about the middle of the screen (set by main). */
@@ -1184,7 +1187,8 @@ export class Hud {
     const picture = `<button data-picture><b>Graphics: ${{ high: 'High', medium: 'Medium', low: 'Low' }[g]}</b><span>${{ high: 'Sharp: every edge smoothed. Click for Medium, then Low.', medium: 'Screen resolution, with shadows. Click for Low.', low: 'Fastest: lower resolution, no shadows or streetlights, plainer trees, no people, smoke, ships or trains. Click for High.' }[g]}</span></button>`;
     const d = this.detail?.() ?? DETAIL_DEFAULT;
     const detailSlider = `<label class="file range"><b>Zoomed-out detail: <i id="detailName">${detailName(d)}</i></b><input type="range" id="detailRange" min="0" max="100" step="5" value="${d}"><span>How much is still drawn as you zoom out. Low keeps the frame rate up on a big map: buildings turn into plain boxes and then flat shapes, and cars, people, trees and shadows go sooner.</span></label>`;
-    const fpsButton = `<button data-fps><b>Frame rate counter: ${this.fpsOn ? 'on' : 'off'}</b><span>Pictures drawn a second, and how long the slowest 1% of frames took (stutter shows there). F3 too.</span></button>`
+    const autoButton = `<button data-auto><b>Automatic quality: ${this.autoQuality?.() ?? true ? 'on' : 'off'}</b><span>Draws fewer pixels and plainer buildings when the frame rate falls below about 30 a second, and more again when there is power to spare.</span></button>`;
+    const fpsButton = autoButton + `<button data-fps><b>Frame rate counter: ${this.fpsOn ? 'on' : 'off'}</b><span>Pictures drawn a second, and how long the slowest 1% of frames took (stutter shows there). F3 too.</span></button>`
       + `<button data-layer-reset><b>Map views turn off by themselves: ${this.layerReset.enabled ? 'on' : 'off'}</b><span>Back to the plain map when you take up a build tool or go out to the globe. A tool's own view stays while it is in hand.</span></button>`;
     const back = shared ? '<div class="acts" style="margin-top:12px"><button data-close class="go">Close</button></div>' : '<div class="acts" style="margin-top:12px"><button data-page="main">Back</button></div>';
     card.classList.toggle('slim', page === 'main');
@@ -1326,7 +1330,7 @@ export class Hud {
   /** The frame rate as last shown (the Feedback tab sends it along with a bug). */
   lastPerf: { fps: number; slowMs: number } | null = null;
 
-  update(perf: { fps: number; slowMs: number; mainMs: number; simMs: number; calls: number; tris: number }): void {
+  update(perf: { fps: number; slowMs: number; mainMs: number; simMs: number; calls: number; tris: number; gpuMs: number | null; gpu: string; step: number }): void {
     this.lastPerf = perf;
     const s = this.stats;
     if (s) {
@@ -1411,7 +1415,7 @@ export class Hud {
     }
     this.renderLedger();
     this.renderDeals();
-    if (this.fpsOn) $('perf').innerHTML = `<b>${Math.round(perf.fps)} fps</b> · slowest 1%: ${Math.round(perf.slowMs)} ms<span class="more"> · main ${perf.mainMs.toFixed(1)} ms · sim ${perf.simMs.toFixed(1)} ms · ${perf.calls} draws · ${(perf.tris / 1000).toFixed(0)}k tris</span>`;
+    if (this.fpsOn) $('perf').innerHTML = `<b>${Math.round(perf.fps)} fps</b> · slowest 1%: ${Math.round(perf.slowMs)} ms<span class="more"> · main ${perf.mainMs.toFixed(1)} ms · sim ${perf.simMs.toFixed(1)} ms · ${perf.calls} draws · ${(perf.tris / 1000).toFixed(0)}k tris · ${perf.gpuMs === null ? 'graphics time not given' : `graphics ${perf.gpuMs.toFixed(1)} ms`} · quality step ${perf.step} · ${perf.gpu.replace(/[<>&]/g, '')}</span>`;
     const info = this.tools.draftInfo(), draft = info ? (this.draftPrefix?.() ?? '') + info : '';
     $('draft').textContent = window.matchMedia('(pointer: coarse)').matches ? tapWords(draft) : draft;
     this.onDraft?.(phoneText(draft));

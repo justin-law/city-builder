@@ -164,7 +164,7 @@ export class View {
     const px = Math.max(1, this.hostW * this.hostH);
     let full = this.graphics === 'high' ? Math.max(1, Math.min(Math.max(2, window.devicePixelRatio || 1), Math.sqrt(9e6 / px))) : this.graphics === 'medium' ? 1 : LOW_SCALE;
     if (this.street && TOUCH()) full = Math.max(full, streetScale(window.devicePixelRatio, px, STREET_STEPS[this.streetStep])); // (at street level the picture is all close up: never below the level's own)
-    const k = Math.min(full, [Infinity, 1, LOW_SCALE][this.resLevel]); // (fewer pixels from further out: see setResolutionLevel)
+    const k = Math.min(full, [Infinity, 1, LOW_SCALE][this.resLevel]) * this.qualityScale; // (fewer pixels from further out: see setResolutionLevel)
     this.css = 1 / k;
     const w = Math.max(1, Math.round(this.hostW * k)), h = Math.max(1, Math.round(this.hostH * k));
     this.renderer.setSize(w, h, false);
@@ -201,6 +201,14 @@ export class View {
 
   /** Screen (CSS) pixels per rendered pixel right now. */
   private css = 0.5;
+
+  /** Automatic quality's share of the pixels, each way (see detail.ts QUALITY). */
+  private qualityScale = 1;
+  setQualityScale(k: number): void {
+    if (k === this.qualityScale) return;
+    this.qualityScale = k;
+    this.resize();
+  }
 
   /** How far the resolution is stepped down for the zoom (see detail.ts resolutionLevel): 0 none, 1 to one rendered pixel per screen pixel, 2 to three for every four. */
   resLevel = 0;
@@ -509,10 +517,49 @@ export class View {
     if (!force && !this.needsRender) return false;
     this.needsRender = false;
     this.renderer.info.reset();
+    const timed = this.timeGpu && this.startTimer();
     this.renderer.setRenderTarget(this.target_);
     this.renderer.render(this.scene, this.camera);
     this.renderer.setRenderTarget(null);
     this.renderer.render(this.postScene, this.postCam);
+    if (timed) this.endTimer();
     return true;
+  }
+
+  /** Time the graphics card (the frame rate counter is showing). */
+  timeGpu = false;
+  /** Milliseconds the card spent on a picture, lately (null: not timed yet, or this browser won't say). */
+  gpuMs: number | null = null;
+  private query: WebGLQuery | null = null;
+  private asked = false;
+  private timerExt: { TIME_ELAPSED_EXT: number; GPU_DISJOINT_EXT: number } | null | undefined;
+  /** One picture at a time is timed: the answer comes a few frames after. */
+  private startTimer(): boolean {
+    const gl = this.renderer.getContext() as WebGL2RenderingContext;
+    if (this.timerExt === undefined) this.timerExt = gl.getExtension('EXT_disjoint_timer_query_webgl2');
+    const ext = this.timerExt;
+    if (!ext) return false;
+    this.query ??= gl.createQuery();
+    if (!this.query) return false;
+    if (this.asked) {
+      if (!gl.getQueryParameter(this.query, gl.QUERY_RESULT_AVAILABLE)) return false;
+      if (!gl.getParameter(ext.GPU_DISJOINT_EXT)) {
+        const ms = gl.getQueryParameter(this.query, gl.QUERY_RESULT) / 1e6;
+        this.gpuMs = this.gpuMs === null ? ms : this.gpuMs * 0.8 + ms * 0.2;
+      }
+    }
+    this.asked = true;
+    gl.beginQuery(ext.TIME_ELAPSED_EXT, this.query);
+    return true;
+  }
+  private endTimer(): void {
+    (this.renderer.getContext() as WebGL2RenderingContext).endQuery(this.timerExt!.TIME_ELAPSED_EXT);
+  }
+  private chip: string | null = null;
+  /** The graphics card's name, as the browser gives it ("SwiftShader" or "Basic Render": the picture is drawn by the processor). */
+  get gpuName(): string {
+    if (this.chip !== null) return this.chip;
+    const gl = this.renderer.getContext(), d = gl.getExtension('WEBGL_debug_renderer_info');
+    return (this.chip = String(gl.getParameter(d ? d.UNMASKED_RENDERER_WEBGL : gl.RENDERER)));
   }
 }

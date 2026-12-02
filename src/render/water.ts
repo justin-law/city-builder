@@ -45,7 +45,7 @@ const TILE = 64;
 /** Metres per screen pixel beyond which the whole-map mesh is drawn instead of the tiles. */
 export const FAR_MPP = 5;
 /** Milliseconds a frame may spend building tiles that have come into view. */
-const BUDGET_MS = 6;
+const BUDGET_MS = 4;
 
 /** The water over grid cells [i0, i1) x [j0, j1) of a grid (value at a point, x or y of an index), or null if that patch is dry. */
 function buildPatch(v: (i: number, j: number) => number, X: (i: number) => number, i0: number, j0: number, i1: number, j1: number): THREE.BufferGeometry | null {
@@ -177,11 +177,19 @@ export class WaterMesh {
     }
     if (!todo.length) return changed;
     todo.sort((p, q) => p[2] - q[2]);
-    const t0 = performance.now();
+    const t0 = performance.now(), grid = waterGrid(), spent = () => performance.now() - t0 > BUDGET_MS;
     for (const [tx, ty] of todo) {
+      // (working a tile's water out is most of the work, and it needs its neighbours' edges too: one at a time, as the budget allows)
+      let ready = true;
+      for (const [i, j] of [[tx, ty], [tx + 1, ty], [tx, ty + 1], [tx + 1, ty + 1]]) {
+        if (i >= this.across || j >= this.across) continue;
+        if (spent()) { ready = false; break; }
+        grid.tile(i, j);
+      }
+      if (!ready) break;
       this.build(tx, ty);
       this.built.tiles++;
-      if (performance.now() - t0 > BUDGET_MS) break;
+      if (spent()) break;
     }
     this.built.ms += performance.now() - t0;
     return true;

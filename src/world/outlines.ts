@@ -192,10 +192,17 @@ function crossings(o: Edges, band: number[] | undefined, y: number): { x: number
   return { x: hits.map((h) => h[0]), poly: hits.map((h) => h[1]) };
 }
 
-function segDist(px: number, py: number, ax: number, ay: number, bx: number, by: number): number {
-  const dx = bx - ax, dy = by - ay, L = dx * dx + dy * dy;
-  const t = L > 0 ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / L)) : 0;
-  return Math.hypot(px - ax - t * dx, py - ay - t * dy);
+/** How far (px, py) is from the nearest of these edges, REACH at most. (Asked at every point of a shore's tile for every edge near it, so in squares.) */
+function nearest(o: Edges, list: number[], px: number, py: number): number {
+  let best = REACH * REACH;
+  for (let k = 0; k < list.length; k++) {
+    const e = list[k], ax = o.ax[e], ay = o.ay[e], dx = o.bx[e] - ax, dy = o.by[e] - ay, qx = px - ax, qy = py - ay, L = dx * dx + dy * dy;
+    let t = L > 0 ? (qx * dx + qy * dy) / L : 0;
+    if (t < 0) t = 0; else if (t > 1) t = 1;
+    const ex = qx - t * dx, ey = qy - t * dy, d = ex * ex + ey * ey;
+    if (d < best) best = d;
+  }
+  return Math.sqrt(best);
 }
 
 /** A map's water from its outlines. The outlines are worked out once, here; keep what comes back. */
@@ -245,25 +252,25 @@ function* waterSum(map: Pick<MapRecord, 'half' | 'origin' | 'scale' | 'cell'>, s
         while (ki < ci.x.length && ci.x[ki] < x) { const p = ci.poly[ki++]; parityI[p] ^= 1; inI += parityI[p] ? 1 : -1; }
         const b = g.near.get(band * 4096 + cell(x));
         // The sea: how far from the nearest shore, on the land side or the water side.
-        let d = REACH;
-        if (b) for (const e of b.land) d = Math.min(d, segDist(x, y, g.land.ax[e], g.land.ay[e], g.land.bx[e], g.land.by[e]));
+        const d = b ? nearest(g.land, b.land, x, y) : REACH;
         let v = inL > 0 ? -d : d;
         // Outlines of water, cut out of the land.
         if (g.water.count) {
-          let dw = REACH;
-          if (b) for (const e of b.water) dw = Math.min(dw, segDist(x, y, g.water.ax[e], g.water.ay[e], g.water.bx[e], g.water.by[e]));
+          const dw = b ? nearest(g.water, b.water, x, y) : REACH;
           v = Math.max(v, inW > 0 ? dw : -dw);
         }
         // Channels and lakes: water wherever they reach, whatever the land.
-        if (b) for (const s of b.ch) v = Math.max(v, g.chw[s] - Math.hypot(x - g.cx[s], y - g.cy[s]));
+        if (b) for (const s of b.ch) {
+          const more = g.chw[s] - v, dx = x - g.cx[s], dy = y - g.cy[s];
+          if (more > 0 && dx * dx + dy * dy < more * more) v = g.chw[s] - Math.sqrt(dx * dx + dy * dy); // (only where it reaches further than what is there)
+        }
         for (const l of g.lakes) {
           const dl = Math.hypot(x - l.x, y - l.y);
           if (dl < l.r + REACH * 2) v = Math.max(v, l.r * (0.8 + 0.35 * noise(x / 70 + l.x, y / 70)) - dl);
         }
         // Islands stand in whatever water there is.
         if (b && b.islands.length) {
-          let di = REACH;
-          for (const e of b.islands) di = Math.min(di, segDist(x, y, g.islands.ax[e], g.islands.ay[e], g.islands.bx[e], g.islands.by[e]));
+          const di = nearest(g.islands, b.islands, x, y);
           v = Math.min(v, inI > 0 ? -di : di);
         } else if (inI > 0) v = Math.min(v, -REACH);
         out[r * nx + c] = Math.max(FAR, Math.min(OPEN, v));

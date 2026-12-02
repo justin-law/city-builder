@@ -97,6 +97,16 @@ export class ChunkLayer {
    * in `pumpDetail`, nearest the view first, and only while close up (level 0), where they are drawn.
    */
   quick = false;
+  /**
+   * Shadows from the stand-ins (Medium graphics): a chunk's stand-in is kept once its full mesh is up, and casts the shadow in its
+   * place. A shadow is a flat shape on the ground: windows and roof clutter cost as much to squash as to draw, and hardly show.
+   */
+  private plainShadows = false;
+  setPlainShadows(on: boolean): void {
+    if (on === this.plainShadows) return;
+    this.plainShadows = on;
+    for (const { meshes } of this.live.values()) this.showLod(meshes);
+  }
   /** The whole layer has just been shifted: the next update's contents are the same as what is drawn, with other numbers (see `shift`). */
   private adopting = false;
 
@@ -241,6 +251,12 @@ export class ChunkLayer {
       const twin = m.userData.twin as THREE.Mesh | undefined;
       if (twin) twin.visible = m.visible;
     }
+    const plain = this.plainShadows && !alt ? meshes.find((m) => m.userData.lod === 1 && m.userData.twin) : undefined;
+    if (!plain) return;
+    for (const m of meshes) {
+      const twin = m.userData.twin as THREE.Mesh | undefined;
+      if (twin && this.slots[m.userData.slot as number]?.lod) twin.visible = m === plain;
+    }
   }
 
   /** Build stand-ins for the level of detail wanted, for up to `budgetMs`; true if any were. */
@@ -364,9 +380,10 @@ export class ChunkLayer {
       const entry = this.live.get(k), part = this.parts.get(k);
       if (!entry?.plain || !part || part.sig !== entry.sig) continue; // (gone or stale: the next update rebuilds it)
       // (the stand-in goes: as a chunk built in full, it is made again only if the camera moves out. A phone's memory is short)
-      const plain = entry.meshes.filter((m) => m.userData.lod !== undefined);
-      this.drop(plain);
-      entry.meshes = entry.meshes.filter((m) => m.userData.lod === undefined);
+      // (unless it is to cast the shadow: see plainShadows)
+      const keep = (m: THREE.Mesh) => m.userData.lod === undefined || (this.plainShadows && m.userData.lod === 1);
+      this.drop(entry.meshes.filter((m) => !keep(m)));
+      entry.meshes = entry.meshes.filter(keep);
       part.build().forEach((geo, slot) => { const m = this.addMesh(geo, slot, k); if (m) entry.meshes.push(m); });
       entry.plain = false;
       this.showLod(entry.meshes);
@@ -429,6 +446,9 @@ export class ChunkLayer {
     part.build().forEach((geo, k) => { const m = this.addMesh(geo, k, key); if (m) meshes.push(m); });
     this.live.set(key, { sig: part.sig, meshes });
     this.cullDirty = true;
+    // (rebuilt in full without its stand-in going up first: it still casts the shadow)
+    const at = this.plainShadows && !this.level && part.lod ? this.slots.findIndex((s) => s.lod) : -1, caster = at >= 0 ? this.addMesh(part.lod!(1), at, key) : null;
+    if (caster) { caster.userData.lod = 1; meshes.push(caster); this.showLod(meshes); }
     if (this.level) { this.lodDone = false; this.showLod(meshes); }
     // With a range (a phone), the pieces it was joined from are not kept as well: they are as big again as the chunk.
     if (this.range) part.forget?.();

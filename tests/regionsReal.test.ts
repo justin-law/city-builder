@@ -152,6 +152,7 @@ describe('the real-places fixes', () => {
   });
 
   it('utility poles and overhead wires line the streets in Japan and Korea, Latin America, and South and Southeast Asia; wires only up close', () => {
+    const all = { x0: -1e5, x1: 1e5, y0: -1e5, y1: 1e5 };
     const lights = (r: RegionKey | null) => {
       forceRegion(r);
       const { w } = street(), l = new Streetlights();
@@ -160,15 +161,20 @@ describe('the real-places fixes', () => {
     };
     for (const r of ['japanKorea', 'latinAmerica', 'southAsia', 'southeastAsia'] as const) {
       const l = lights(r), meshes = l.group.children as InstancedMesh[];
-      expect(meshes.length, r).toBe(4);
-      const [, , poles, wires] = meshes;
+      expect(meshes.length, r).toBe(2); // (the lamps join the scene square by square, as the view comes over them)
+      const [poles, wires] = meshes;
       expect(poles.count, r).toBeGreaterThan(10); // (three streets of 200 m: a pole every 30 m)
       const segs = [...street().w.net.segs.values()].length; // (three wires a span, none across a junction: one span fewer than poles on each road)
       expect(wires.count, r).toBe(3 * (poles.count - segs));
-      l.frame(60); expect(wires.visible).toBe(true); expect(poles.visible).toBe(true);
-      l.frame(300); expect(wires.visible).toBe(false); expect(poles.visible).toBe(true);
+      l.frame(60, all); expect(wires.visible).toBe(true); expect(poles.visible).toBe(true);
+      l.frame(300, all); expect(wires.visible).toBe(false); expect(poles.visible).toBe(true);
     }
-    for (const r of [null, 'britishIsles', 'mena', 'china'] as const) expect(lights(r).group.children.length, String(r)).toBe(2);
+    for (const r of [null, 'britishIsles', 'mena', 'china'] as const) {
+      const l = lights(r), lamps = () => l.group.children.length;
+      expect(lamps(), String(r)).toBe(0);
+      l.frame(60, all); expect(lamps(), String(r)).toBeGreaterThan(0); expect(lamps() % 2).toBe(0); // (poles and pools)
+      l.frame(60, { x0: 1e6, x1: 1e6 + 100, y0: 1e6, y1: 1e6 + 100 }); expect(lamps(), String(r)).toBe(0);
+    }
   });
 
   it('a packed house costs no more than a detached one did, up close', () => {
