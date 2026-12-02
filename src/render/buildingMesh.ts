@@ -28,7 +28,7 @@ export function buildingParts(buildings: Iterable<Building>, skip?: ReadonlySet<
   if (cachedTheme !== look) { cache.clear(); madeFrom.clear(); cachedTheme = look; }
   for (const b of buildings) {
     if (skip?.has(b.id)) { used.add(b.id); continue; }
-    const k = chunkOf(b.ox + b.vx * b.d / 2, b.oy + b.vy * b.d / 2);
+    const k = lotChunk(b);
     const c = per.get(k) ?? per.set(k, { sig: mix(17, cachedTheme), list: [] }).get(k)!;
     c.list.push(b);
     c.sig = mix(c.sig, b.id);
@@ -571,60 +571,113 @@ function signTexture(text: string, bg: string, fg: string): THREE.Texture {
 const signMaterials = new Map<string, THREE.MeshBasicMaterial>();
 const poleMaterial = toonMaterial({ color: '#c8c8c0' });
 
+/** One building's sign faces (positions and normals, each face a quad as PlaneGeometry lays it out) by brand, and its pylon poles. */
+interface SignShape { key: string; blocks: Block[]; n: number; ox: number; oy: number; faces: Map<string, { pos: number[]; nrm: number[] }>; poles: THREE.BufferGeometry[] }
+/**
+ * Each building's signs as worked out, kept with the very building object (a building that comes again, as online and on the plane
+ * every building does as the window moves on, is worked out again). The signs are put together again whenever what is drawn of
+ * the buildings changes (see buildSigns' `drawn`), a few times a second while a phone builds chunks round a moving view: worked
+ * out afresh each time, 3,000 signs took 70 ms; from here, a few.
+ */
+const signShapes = new WeakMap<Building, SignShape>();
+const signShapeKey = (s: NonNullable<Building['sign']>) => s.text + s.bg + s.fg;
+
+function shapeOfSigns(b: Building, s: NonNullable<Building['sign']>): SignShape | null {
+  const key = signShapeKey(s);
+  const was = signShapes.get(b);
+  if (was && was.key === key && was.blocks === b.blocks && was.n === b.blocks.length && was.ox === b.ox && was.oy === b.oy) return was;
+  const shape: SignShape = { key, blocks: b.blocks, n: b.blocks.length, ox: b.ox, oy: b.oy, faces: new Map(), poles: [] };
+  signShapes.set(b, shape);
+  if (!b.blocks.length) return shape; // (nothing to hang it on: a wedge lot that cut the whole building away, as placed before that was refused)
+  const o = new THREE.Object3D();
+  const list = shape.faces.get(key) ?? shape.faces.set(key, { pos: [], nrm: [] }).get(key)!;
+  /** A sign's two faces back to back, so the name reads the right way round from behind as well. */
+  const sign = (w: number, h: number, x: number, y: number, z: number, tx: number, tz: number) => {
+    o.position.set(x, y, z);
+    o.rotation.set(0, 0, 0);
+    o.lookAt(tx, y, tz);
+    for (let side = 0; side < 2; side++) {
+      if (side) o.rotateY(Math.PI);
+      o.updateMatrix();
+      const g = new THREE.PlaneGeometry(w, h).applyMatrix4(o.matrix);
+      list.pos.push(...(g.getAttribute('position').array as Float32Array));
+      list.nrm.push(...(g.getAttribute('normal').array as Float32Array));
+      g.dispose();
+    }
+  };
+  const solid = b.blocks.filter((k) => k.h >= 2 && !k.plain);
+  const main = (solid.length ? solid : b.blocks).reduce((a, k) => (k.w * k.d > a.w * a.d ? k : a));
+  // A row of shops under one name: the name on its board across the fronts (see storefrontLayout), not over one of the shops.
+  const board = b.kind === 'storefront' ? b.blocks.find((k) => k.plain && k.d === 0.6 && k.h === 2.2 && k.y0 === 4.6) : undefined;
+  if (board) {
+    const w = Math.min(board.w - 1, (board.h - 0.4) * 4, s.text.length * 4.2), q = localPoint(b, board.u, board.v - board.d / 2 - 0.04);
+    sign(w, w / 4, q.x, board.y0! + board.h / 2, -q.y, q.x - b.vx * 10, -(q.y - b.vy * 10));
+    return shape;
+  }
+  const w = Math.min(main.w * 0.7, s.text.length * 4.2, b.kind === 'warehouse' || b.kind === 'factory' ? 34 : Infinity); // sheds are long; their signs needn't be
+  const h = w / 4;
+  const p = localPoint(b, main.u, main.v - main.d / 2 - 0.3);
+  sign(w, h, p.x, main.h + h / 2 + 0.5, -p.y, p.x - b.vx * 10, -(p.y - b.vy * 10));
+  // A tall pylon sign by the road for big boxes
+  if (b.kind === 'megamart' || b.kind === 'burger' || b.kind === 'gas') {
+    const q = localPoint(b, -b.w / 2 + 6, 3);
+    shape.poles.push(new THREE.BoxGeometry(0.6, 12, 0.6).translate(q.x, 6, -q.y));
+    sign(9, 2.4, q.x, 12.5, -q.y, q.x - b.vx * 10 + b.ux * 4, -(q.y - b.vy * 10 + b.uy * 4));
+  }
+  return shape;
+}
+
+/** The chunk a building's lot is drawn in (see buildingParts): its sign is drawn only while that chunk is. */
+export const lotChunk = (b: Building): number => chunkOf(b.ox + b.vx * b.d / 2, b.oy + b.vy * b.d / 2);
+
 /**
  * Brand signs on rooftops, and pylons by the road for big boxes: one mesh for every sign of a brand, one for
  * all the poles (a mesh a sign came to thousands in Manhattan, and three.js visits each one every frame).
  * The materials are shared and kept: when the signs are rebuilt, only the old geometry needs freeing.
+ *
+ * `drawn`: is the building itself drawn just now? A sign is drawn only over a building that is (see drawSigns in main.ts).
  */
-export function buildSigns(buildings: Iterable<Building>): THREE.Group {
+export function buildSigns(buildings: Iterable<Building>, drawn?: (b: Building) => boolean): THREE.Group {
   const group = new THREE.Group();
-  const faces = new Map<string, THREE.BufferGeometry[]>(), poles: THREE.BufferGeometry[] = [];
-  const o = new THREE.Object3D();
-  /** A sign's two faces back to back, so the name reads the right way round from behind as well. */
-  const sign = (list: THREE.BufferGeometry[], w: number, h: number, x: number, y: number, z: number, tx: number, tz: number) => {
-    o.position.set(x, y, z);
-    o.rotation.set(0, 0, 0);
-    o.lookAt(tx, y, tz);
-    o.updateMatrix();
-    list.push(new THREE.PlaneGeometry(w, h).applyMatrix4(o.matrix));
-    o.rotateY(Math.PI);
-    o.updateMatrix();
-    list.push(new THREE.PlaneGeometry(w, h).applyMatrix4(o.matrix));
-  };
+  const faces = new Map<string, { pos: number[]; nrm: number[] }[]>(), poles: THREE.BufferGeometry[] = [];
+  const brands = new Map<string, NonNullable<Building['sign']>>();
   // (each building on its own: one that throws is logged and left without its sign, and the rest still get theirs: see renderGuard.ts)
-  for (const b of buildings) if (b.sign) guarded(`sign ${b.id}`, `the sign of ${nameOf(b)}`, () => signOf(b, b.sign!), undefined);
-  function signOf(b: Building, s: NonNullable<Building['sign']>): void {
-    if (!b.blocks.length) return; // (nothing to hang it on: a wedge lot that cut the whole building away, as placed before that was refused)
-    const solid = b.blocks.filter((k) => k.h >= 2 && !k.plain);
-    const main = (solid.length ? solid : b.blocks).reduce((a, k) => (k.w * k.d > a.w * a.d ? k : a));
-    const key = s.text + s.bg + s.fg;
-    if (!signMaterials.has(key)) signMaterials.set(key, new THREE.MeshBasicMaterial({ map: signTexture(s.text, s.bg, s.fg) }));
-    const list = faces.get(key) ?? faces.set(key, []).get(key)!;
-    // A row of shops under one name: the name on its board across the fronts (see storefrontLayout), not over one of the shops.
-    const board = b.kind === 'storefront' ? b.blocks.find((k) => k.plain && k.d === 0.6 && k.h === 2.2 && k.y0 === 4.6) : undefined;
-    if (board) {
-      const w = Math.min(board.w - 1, (board.h - 0.4) * 4, s.text.length * 4.2), q = localPoint(b, board.u, board.v - board.d / 2 - 0.04);
-      sign(list, w, w / 4, q.x, board.y0! + board.h / 2, -q.y, q.x - b.vx * 10, -(q.y - b.vy * 10));
-      return;
-    }
-    const w = Math.min(main.w * 0.7, s.text.length * 4.2, b.kind === 'warehouse' || b.kind === 'factory' ? 34 : Infinity); // sheds are long; their signs needn't be
-    const h = w / 4;
-    const p = localPoint(b, main.u, main.v - main.d / 2 - 0.3);
-    sign(list, w, h, p.x, main.h + h / 2 + 0.5, -p.y, p.x - b.vx * 10, -(p.y - b.vy * 10));
-    // A tall pylon sign by the road for big boxes
-    if (b.kind === 'megamart' || b.kind === 'burger' || b.kind === 'gas') {
-      const q = localPoint(b, -b.w / 2 + 6, 3);
-      poles.push(new THREE.BoxGeometry(0.6, 12, 0.6).translate(q.x, 6, -q.y));
-      sign(list, 9, 2.4, q.x, 12.5, -q.y, q.x - b.vx * 10 + b.ux * 4, -(q.y - b.vy * 10 + b.uy * 4));
-    }
+  for (const b of buildings) {
+    if (!b.sign || (drawn && !drawn(b))) continue;
+    const shape = guarded(`sign ${b.id}`, `the sign of ${nameOf(b)}`, () => shapeOfSigns(b, b.sign!), null);
+    if (!shape) continue;
+    for (const [key, f] of shape.faces) { (faces.get(key) ?? faces.set(key, []).get(key)!).push(f); brands.set(key, b.sign); }
+    poles.push(...shape.poles);
   }
-  const add = (geos: THREE.BufferGeometry[], material: THREE.Material) => {
-    const mesh = new THREE.Mesh(mergeGeometries(geos), material);
-    for (const g of geos) g.dispose();
+  for (const [key, list] of faces) {
+    let n = 0;
+    for (const f of list) n += f.pos.length;
+    if (!n) continue;
+    const pos = new Float32Array(n), nrm = new Float32Array(n), quads = n / 12, uv = new Float32Array(quads * 8), index = new Uint32Array(quads * 6);
+    let at = 0;
+    for (const f of list) { pos.set(f.pos, at); nrm.set(f.nrm, at); at += f.pos.length; }
+    for (let q = 0; q < quads; q++) {
+      uv.set([0, 1, 1, 1, 0, 0, 1, 0], q * 8); // (PlaneGeometry's corners: top left, top right, bottom left, bottom right)
+      const v = q * 4;
+      index.set([v, v + 2, v + 1, v + 2, v + 3, v + 1], q * 6);
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
+    geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    geo.setIndex(new THREE.BufferAttribute(index, 1));
+    const s = brands.get(key)!;
+    // (guarded as the shapes are: a texture that can't be made costs that brand its signs, not the frame loop)
+    const material = signMaterials.get(key) ?? guarded(`sign texture ${key}`, `the sign ${s.text}`, () => new THREE.MeshBasicMaterial({ map: signTexture(s.text, s.bg, s.fg) }), null);
+    if (!material) { geo.dispose(); continue; }
+    signMaterials.set(key, material);
+    add(geo, material);
+  }
+  if (poles.length) add(mergeGeometries(poles), poleMaterial); // (the cached poles are kept for next time, and were never drawn themselves)
+  function add(geo: THREE.BufferGeometry, material: THREE.Material): void {
+    const mesh = new THREE.Mesh(geo, material);
     mesh.matrixAutoUpdate = mesh.matrixWorldAutoUpdate = false;
     group.add(mesh);
-  };
-  for (const [key, geos] of faces) add(geos, signMaterials.get(key)!);
-  if (poles.length) add(poles, poleMaterial);
+  }
   return group;
 }

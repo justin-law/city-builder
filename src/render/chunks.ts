@@ -399,11 +399,22 @@ export class ChunkLayer {
   private unlive(key: number): void {
     this.live.delete(key);
     this.plain.delete(key);
+    this.liveVersion++;
+  }
+  /**
+   * Changes whenever a chunk is built (or built again) or let go: what hangs on the chunks drawn (the rooftop signs: see
+   * buildSigns) is made again when it has. (Not when the layer is only shifted: what is drawn is the same, at other numbers.)
+   */
+  liveVersion = 0;
+  /** Is this chunk drawn (in full, or as its stand-in)? */
+  isLive(key: number): boolean {
+    return this.live.has(key);
   }
 
   /** Build a chunk: its full meshes, or with `quick` and `plainFirst` its stand-in alone (see `quick`). */
   private build(key: number, part: ChunkPart, plainFirst = false): void {
     const meshes: THREE.Mesh[] = [];
+    this.liveVersion++;
     const slot = this.quick && plainFirst && part.lod ? this.slots.findIndex((s) => s.lod) : -1;
     if (slot >= 0) {
       const level = Math.max(1, this.level), m = this.addMesh(part.lod!(level), slot, key);

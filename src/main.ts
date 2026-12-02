@@ -9,7 +9,7 @@ import './theme.css';
 import './aqua.css';
 import * as THREE from 'three';
 import { Tools } from './input/tools';
-import { buildingChunk, buildingParts, buildSigns } from './render/buildingMesh';
+import { buildingChunk, buildingParts, buildSigns, lotChunk } from './render/buildingMesh';
 import { guarded, warnOnce } from './render/renderGuard';
 import { ChunkLayer } from './render/chunks';
 import { Demolitions } from './render/demolition';
@@ -130,6 +130,8 @@ function nearView(): boolean {
 }
 if (LAZY) nearView(); // (before anything is built: from now on only what is near the view)
 let signs = new THREE.Group();
+/** The lots' liveVersion the signs were made for, and when (see drawSigns; up here because the graphics level is set before that). */
+let signsAt = -1, signsDrawnAt = -Infinity;
 let overlay: TrafficOverlay | null = null;
 let overlayOn = false, overlayStale = true;
 /** What the last edit cost: chunks rebuilt, and milliseconds on the main thread. */
@@ -549,6 +551,7 @@ view.onGraphics = (g) => {
   low = g === 'low';
   shadows.visible = !low;
   for (const o of [streetlights.group, life.group, freight.group, signs]) o.visible = !low;
+  signsAt = -1; // (not kept up to date while hidden: see keepSigns)
   trees.cheap = low;
   // (the old 'graphics' key was written on every visit, so it holds High for anyone who never chose: only a level picked by hand counts)
   if (graphicsPicked) try { localStorage.setItem('graphicsPick', g); } catch { /* (no storage) */ }
@@ -735,12 +738,31 @@ let sceneryTimer = 0;
 function dressScenery(): void {
   clearTimeout(sceneryTimer);
   sceneryTimer = 0;
+  drawSigns();
+  life.update(world.net.snapshot(), world.buildings.values(), world.net);
+}
+/**
+ * The rooftop signs, over the buildings drawn just now and no others. The signs were drawn for every building held, but not every
+ * building held is drawn: a phone draws only those within 1.5 km of the view (zoomed out over New York, 406 of 468 signs stood
+ * over bare land), and one going up is drawn by construction.ts, from the ground (its sign hung over the site until then).
+ */
+/** How often the signs may be made again as the chunks drawn change (a phone builds and lets go of chunks as the view moves). */
+const SIGNS_EVERY_MS = 250;
+const signDrawn = (b: Building) => lots.isLive(lotChunk(b)) && !constructions.building.has(b.id);
+function drawSigns(): void {
   view.scene.remove(signs);
   disposeTree(signs, false);
-  signs = buildSigns(world.buildings.values());
+  signs = buildSigns(world.buildings.values(), signDrawn);
   signs.visible = !low;
   view.scene.add(signs);
-  life.update(world.net.snapshot(), world.buildings.values(), world.net);
+  signsAt = lots.liveVersion;
+  signsDrawnAt = performance.now();
+}
+/** A frame's look at the signs: made again if the chunks drawn have changed since (not while hidden, on Low). */
+function keepSigns(now: number): void {
+  if (low || signsAt === lots.liveVersion || now - signsDrawnAt < SIGNS_EVERY_MS) return;
+  drawSigns();
+  view.invalidate();
 }
 function drawTransit(): void {
   view.scene.remove(transit);
@@ -1640,6 +1662,7 @@ function frameBody(now: number) {
   pumped = lots.pump(VIEW_PUMP_MS - (performance.now() - pumpAt), true) || pumped;
   if (pumped || roads.pump(4) || lots.pump(4)) view.invalidate();
   else if (!near && lots.pumpDetail(4)) view.invalidate(); // (once everything in view shows something: the full detail, nearest first)
+  keepSigns(performance.now()); // (the signs over the buildings drawn now: see drawSigns)
   trees.cheap = low && !view.streetSpare; // (Low's one-shape trees, unless a phone has shown in the street that it can afford more)
   if (!treesCarried() && trees.frame({ metresPerPixel: view.metresPerPixel / detailK, groundBounds: () => view.groundBounds() })) view.invalidate(); // plants the tiles coming into view and picks the detail for this zoom
   // (the climate where the view is: the Earth's, or the region's typical one; every player's the same there. The water's colour, the
