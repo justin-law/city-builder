@@ -821,26 +821,11 @@ function moveShared(w: World, cmd: Extract<Command, { t: 'move' }>, who: string)
   }
   const kept = keptInWay(w, plan.victims, who);
   if (kept) return no(kept);
-  for (const p of plan.pieces) { const hill = w.hillError(p.c, 0); if (hill) return no(hill); }
-  // (watched round where it was, where it goes and what bends with it: one undo takes it all back)
-  const pts = [...plan.pieces.flatMap((p) => [p.c.p0, p.c.p1, p.c.p2, p.c.p3, ...Object.values(net.cubic(p.seg))]), ...plan.bent.flatMap((b) => Object.values(net.cubic(b.seg)))];
-  for (const id of plan.moves.keys()) { const n = net.nodes.get(id)!; pts.push(n, plan.moves.get(id)!); }
-  const M = 150, watch = new NetWatch(net, [Math.min(...pts.map((p) => p.x)) - M, Math.min(...pts.map((p) => p.y)) - M, Math.max(...pts.map((p) => p.x)) + M, Math.max(...pts.map((p) => p.y)) + M]);
   w.mayChangeRoad = (s) => mayClearRoad(w, s.owner, who);
   let r: ReturnType<typeof applyMove>;
   try { r = applyMove(w, plan); } finally { w.mayChangeRoad = null; }
-  const edit = watch.done(), movedIds = new Set(r.moved.map(([nb]) => nb.id));
-  const undo = (): string | null => {
-    if (r.moved.some(([nb]) => w.buildings.get(nb.id) !== nb)) return 'What went with it has changed since, so it stays where it is.';
-    const ids = new Set(edit.added.map((s) => s.id));
-    for (const b of w.buildings.values()) if (b.access && ids.has(b.access.seg) && !movedIds.has(b.id)) return 'Buildings have gone up along it since. Move it back by hand instead.';
-    const err = undoNet(net, edit);
-    if (err) return err;
-    for (const [, b] of r.moved) w.buildings.set(b.id, b);
-    for (const b of r.cleared) if (!w.buildings.has(b.id) && !blocked(net, b, w.buildings.values())) w.buildings.set(b.id, b);
-    return null;
-  };
-  return { ...yes(moveText(plan, r), undo), ...(r.moved.length ? { resend: r.moved.map(([nb]) => nb.id) } : {}) };
+  if (typeof r === 'string') return no(r);
+  return { ...yes(moveText(plan, r), r.undo), ...(r.moved.length ? { resend: r.moved.map(([nb]) => nb.id) } : {}) };
 }
 
 function applyHere(w: World, cmd: Command, who: string, now: number): Result {

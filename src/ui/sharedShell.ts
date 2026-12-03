@@ -1735,6 +1735,7 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
         <button type="button" data-act="share"><svg viewBox="0 0 24 24" class="line"><path d="M12 15V3M7 8l5-5 5 5"/><path d="M5 13v7h14v-7"/></svg>Share</button>
         ${pinned.button}
         ${info.mine && info.kind === 'building' ? '<button type="button" data-act="rename"><svg viewBox="0 0 24 24" class="line"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13 7l4 4"/></svg>Rename</button>' : ''}
+        ${info.move ? '<button type="button" data-act="moveroad" title="Drag this road somewhere else"><svg viewBox="0 0 24 24" class="line"><path d="M12 2v20M2 12h20M9 5l3-3 3 3M9 19l3 3 3-3M5 9l-3 3 3 3M19 9l3 3-3 3"/></svg>Move</button>' : ''}
         ${info.bulldoze ?? info.mine ? '<button type="button" data-act="bulldoze"><svg viewBox="0 0 24 24" class="line"><rect x="1.5" y="15" width="15" height="6" rx="3"/><path d="M3 15v-4.5h7.5L13 15"/><path d="M5 10.5V5h4.5l1 5.5"/><path d="M16.5 13.5H19"/><path d="M19 8.5l3.5 1v11.5H18"/></svg>Bulldoze</button>' : ''}
         ${info.kind !== 'ground' && !info.mine ? '<button type="button" data-act="report" class="sw-report"><svg viewBox="0 0 24 24" class="line"><path d="M5 21V4h11l-2 4 2 4H5"/></svg>Report</button>' : ''}
       </div>
@@ -1863,6 +1864,7 @@ barMessage(text: string, bad: boolean, ms = bad ? 5000 : 4000): boolean {
         else navigator.clipboard?.writeText(url).then(done, () => prompt('Copy this link:', url));
         break;
       }
+      case 'moveroad': this.hideCard(); this.pick('move'); break;
       case 'bulldoze': this.d.tools.remote?.({ t: 'bulldoze', p }); this.hideCard(); break;
       case 'bridge': {
         const br = this.cardInfo?.bridge, style = b.dataset.style as BridgeStyle;

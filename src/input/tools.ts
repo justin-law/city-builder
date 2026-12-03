@@ -17,7 +17,7 @@ import type { RNode, RSeg } from '../net/network';
 import { canStack, hasAccess, MAX_DECKS, ROAD_TYPES, roadWidth, highwaySpacing, stackError, type RoadTypeId } from '../net/roadTypes';
 import { stackBlocked } from '../world/stackLinks';
 import { BUILD_FAR_TEXT, BUILD_ZOOM_MAX, canBuildAt } from './buildZoom';
-import { applyMove, grabAt, moveText, planMove, type MoveGrab, type MovePlan, movedBuilding } from '../world/moveRoad';
+import { applyMove, grabAt, moveText, planMove, type MoveGrab, type MovePlan } from '../world/moveRoad';
 import { type Building, type BuildingKind, centreOf, handPlacedInWay, isTerminal, isUtility, KINDS, lotCorners } from '../world/buildings';
 import { buildingChunk } from '../render/buildingMesh';
 import { siteGhost } from '../render/construction';
@@ -221,6 +221,7 @@ export class Tools {
   pressed(): boolean { return !!this.drag || !!this.box; }
   /** The ground has been renumbered by this much (the window has moved on): what is selected is where it was. */
   shiftBy(dx: number, dy: number): void {
+    if (this.moveHold) { const m = this.moveHold; m.from = { x: m.from.x - dx, y: m.from.y - dy }; m.to = { x: m.to.x - dx, y: m.to.y - dy }; this.movePlanned = null; }
     if (this.selectedAt) this.selectedAt = { x: this.selectedAt.x - dx, y: this.selectedAt.y - dy };
     if (this.mouse) this.mouse = { x: this.mouse.x - dx, y: this.mouse.y - dy };
     if (this.roadTail) this.roadTail = { ...this.roadTail, x: this.roadTail.x - dx, y: this.roadTail.y - dy };
@@ -277,7 +278,7 @@ export class Tools {
     el.addEventListener('pointerdown', this.onDown);
     window.addEventListener('pointermove', this.onMove);
     window.addEventListener('pointerup', this.onUp);
-    window.addEventListener('pointercancel', (e) => { this.endHold(); this.endZoneFinger(); this.stopEdge(); this.touches.delete(e.pointerId); if (this.touches.size < 2) this.pinch = null; this.drag = null; });
+    window.addEventListener('pointercancel', (e) => { this.endHold(); this.endZoneFinger(); this.stopEdge(); this.touches.delete(e.pointerId); if (this.touches.size < 2) this.pinch = null; this.drag = null; this.moveHold = null; this.refresh(); });
     // The wheel zooms; with Alt held it tilts the camera (down lowers it towards street level).
     el.addEventListener('wheel', (e) => {
       e.preventDefault();
@@ -312,6 +313,7 @@ export class Tools {
     if (!keepDot(this.tool, t)) this.roadTail = null; // (another road type carries on from the same blue dot)
     this.dropCarried();
     this.tool = t;
+    this.moveHold = null;
     this.givingUp = -1;
     this.pts = [];
     this.levelChosen = false;
@@ -948,7 +950,9 @@ export class Tools {
       this.twist += da;
       if (Math.abs(this.twist) > TWIST) { this.view.rotate(Math.sign(this.twist) * Math.PI / 2); this.twist = 0; }
       this.refresh();
-    } else { // a second finger arrived: whatever the first was doing (a stroke of zoning, a road point, a press and hold, a box) is off
+    } else { // a second finger arrived:
+      this.moveHold = null; // (a road being dragged stays where it was)
+      // whatever the first was doing (a stroke of zoning, a road point, a press and hold, a box) is off
       if (this.box) { this.box = null; this.drawBox(); }
       // (a road the first finger had begun: not drawn, but its start stays marked to carry on from once the map has moved)
       if (this.roadDrag && this.pts.length) this.roadTail = { ...this.pts[0] };
@@ -1396,7 +1400,7 @@ export class Tools {
       // (with a mouse, a tool that is used by clicking (a building, a junction control, the bulldozer...) moves the map when dragged too:
       // only the tools that draw or paint as they are dragged keep the left button to themselves)
       const panning = this.drag.button === 1 || this.drag.button === 2 || (this.drag.button === 0 && (this.tool === 'inspect' || (!!this.drag.touch && this.touchMode === 'move') || (!this.drag.touch && !DRAG_DRAWS.includes(this.tool))
-        || (!!this.drag.touch && this.tool === 'road' && !this.roadFrom && !this.curve))); // (a finger off the blue dot, or with none yet: see onDown)
+        || (!!this.drag.touch && ((this.tool === 'road' && !this.roadFrom && !this.curve) || (this.tool === 'move' && !this.moveHold))))); // (a finger off the blue dot, or with none yet: see onDown)
       if (panning && (this.drag.moved || Math.hypot(dx, dy) > (this.drag.touch ? 9 : 4))) {
         this.drag.moved = true;
         this.view.pan(dx, dy);
@@ -2143,9 +2147,10 @@ export class Tools {
       return;
     }
     const price = this.clearCost(plan.victims);
-    const err = price ? w.economy.trySpend(price, 'construction') : null;
-    if (err) { this.ev.onMessage(err, true); return; }
+    if (price > w.economy.cash && !w.economy.unlimited) { this.ev.onMessage(`That costs $${fmt(price)} in buyouts, and the city hasn't got it.`, true); return; }
     const r = applyMove(w, plan);
+    if (typeof r === 'string') { this.ev.onMessage(r, true); return; }
+    if (price) w.economy.trySpend(price, 'construction');
     w.commit();
     this.ev.onMessage(moveText(plan, r) + (price ? ` (${fmt(price)} in buyouts.)` : ''));
   }
@@ -2174,7 +2179,7 @@ export class Tools {
     for (const { seg, c } of plan.bent) this.ribbon(c, net.halfWidth(seg) * 2 + 1, 0.3, GOOD);
     for (const id of plan.moves.keys()) this.marker(plan.moves.get(id)!, 0.3, GOOD, Math.max(3, this.metresPerPx(7)));
     for (const b of plan.victims) this.lot(b, BAD);
-    if (plan.frontage.length <= 300) for (const b of plan.frontage) this.lot(movedBuilding(b, plan.d), GOOD);
+    if (plan.follow.length <= 300) for (const [b, nb] of plan.follow) if (Math.hypot(nb.ox - b.ox, nb.oy - b.oy) > 0.5) this.lot(nb, GOOD);
   }
 
   /** The road the bulldozer would take at p: what it lights is what a click takes (and further out, the further out the view). */

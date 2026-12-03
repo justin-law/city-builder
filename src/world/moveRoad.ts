@@ -2,8 +2,10 @@
 import { bez, closest, cubicLength, curveIntersections, isStraight, reverse, straight, tangent, type Cubic, type V2 } from '../net/geometry';
 import { followEnds, MIN_SEG, type RNode, type RSeg } from '../net/network';
 import { ROAD_TYPES, type RoadTypeId } from '../net/roadTypes';
-import { blocked, reattach, type Building } from './buildings';
-import type { World } from './world';
+import { NetWatch, undoNet } from '../net/netWatch';
+import { blocked, handPlacedInWay, reattach, type Building } from './buildings';
+import { waterDepth } from './water';
+import type { BusRoute, World } from './world';
 
 /** The kinds of road the Move tool takes: ordinary roads on the ground (highways, ramps and rings have rules of their own). */
 const MOVABLE = new Set<RoadTypeId>(['street', 'avenue', 'stroad']);
@@ -25,8 +27,10 @@ export interface MovePlan {
   moves: Map<number, V2>;
   /** The other roads meeting those nodes, and the shape each is bent to. */
   bent: { seg: RSeg; c: Cubic }[];
-  /** What stands along the stretch: it moves with the road (each to its new place, where it still fits). */
-  frontage: Building[];
+  /** What stands along the stretch and the roads bent: each, and as it would be, gone with its road (where it still fits). */
+  follow: [Building, Building][];
+  /** Bus and tram lines with stops along them, and their stops as they would be. */
+  lines: { route: BusRoute; stops: V2[] }[];
   /** What the road lands on, or a road bent to follow runs over: cleared. */
   victims: Building[];
 }
@@ -123,19 +127,61 @@ export function planMove(w: World, grab: MoveGrab, d: V2): MovePlan | string {
       if (curveIntersections(c, net.cubic(o)).some(([t]) => t > 0.02 && t < 0.98)) return 'That would bend a road joined to it across another road: move it a shorter way, or bulldoze one first.';
     }
   }
-  const frontage = [...w.buildings.values()].filter((b) => !!b.access && moving.has(b.access.seg));
-  const going = new Set(frontage.map((b) => b.id)), victims = new Map<number, Building>();
+  for (const p of pieces) { const hill = w.hillError(p.c, 0); if (hill) return hill; }
+  for (const b of bent) {
+    const hill = w.hillError(b.c, 0);
+    if (hill) return hill;
+    if (b.seg.bridge) return 'A bridge joins it there, and bridges stay where they are.';
+    if (along(b.c).some((q) => waterDepth(q.x, q.y) > -1)) return 'That would bend a road joined to it into the water.';
+  }
+  // What stands along each road goes with it, turned as the road turns there; along a road whose junction only slid along it, it stays put.
+  const shapes = new Map<number, { was: Cubic; to: Cubic }>();
+  for (const p of pieces) shapes.set(p.seg.id, { was: net.cubic(p.seg), to: p.flip ? reverse(p.c) : p.c });
+  for (const b of bent) shapes.set(b.seg.id, { was: net.cubic(b.seg), to: b.c });
+  const news = [...shapes.values()].map((s) => s.to), follow: MovePlan['follow'] = [];
+  for (const b of w.buildings.values()) {
+    const s = b.access && shapes.get(b.access.seg);
+    if (!s) continue;
+    const at = closest(s.was, b.access!);
+    if (news.some((c) => closest(c, at.pt).d < 0.5)) { follow.push([b, carried(b, at.pt, at.pt, 0)]); continue; }
+    const ta = tangent(s.was, at.t), tb = tangent(s.to, at.t);
+    follow.push([b, carried(b, at.pt, bez(s.to, at.t), Math.atan2(ta.x * tb.y - ta.y * tb.x, ta.x * tb.x + ta.y * tb.y))]);
+  }
+  // (so do the bus and tram stops on it; stations of other lines stand where they are)
+  const lines: MovePlan['lines'] = [];
+  for (const route of w.routes) {
+    if (route.metro) continue;
+    let gone = false;
+    const stops = route.stops.map((p) => {
+      let best: { was: Cubic; to: Cubic } | null = null, at = { t: 0, pt: p, d: 2 };
+      for (const s of shapes.values()) { const h = closest(s.was, p); if (h.d < at.d) { at = h; best = s; } }
+      if (!best || news.some((c) => closest(c, p).d < 0.5)) return p;
+      gone = true;
+      return bez(best.to, at.t);
+    });
+    if (!gone) continue;
+    if (route.span) return 'A line that runs on across the map stops there: move its stops first.';
+    lines.push({ route, stops });
+  }
+  const going = new Set(follow.map(([b]) => b.id)), victims = new Map<number, Building>();
   for (const p of pieces) for (const v of w.roadVictims(p.c, p.seg.type)) if (!going.has(v.id)) victims.set(v.id, v);
   for (const b of bent) for (const v of w.roadVictims(b.c, b.seg.type)) if (!going.has(v.id)) victims.set(v.id, v);
-  return { grab, d, pieces, moves, bent, frontage, victims: [...victims.values()] };
+  return { grab, d, pieces, moves, bent, follow, lines, victims: [...victims.values()] };
 }
 
 const add = (p: V2, d: V2): V2 => ({ x: p.x + d.x, y: p.y + d.y });
 
-/** A building moved by d (a new object: undo snapshots share buildings, so one is never changed in place). */
-export function movedBuilding(b: Building, d: V2): Building {
-  const sp = <T extends { x: number; y: number }>(s: T): T => ({ ...s, x: s.x + d.x, y: s.y + d.y });
-  return { ...b, ox: b.ox + d.x, oy: b.oy + d.y, spaces: b.spaces.map(sp), ...(b.queue ? { queue: b.queue.map(sp) } : {}), access: b.access ? sp(b.access) : null };
+/** A building taken from `from` to `to` and turned by `r` round it (a new object: undo snapshots share buildings, so one is never changed in place). */
+function carried(b: Building, from: V2, to: V2, r: number): Building {
+  const cs = Math.cos(r), sn = Math.sin(r);
+  const at = (p: V2): V2 => ({ x: to.x + (p.x - from.x) * cs - (p.y - from.y) * sn, y: to.y + (p.x - from.x) * sn + (p.y - from.y) * cs });
+  const sp = <T extends { x: number; y: number; a: number }>(s: T): T => ({ ...s, ...at(s), a: s.a + r });
+  const o = at({ x: b.ox, y: b.oy });
+  return {
+    ...b, ox: o.x, oy: o.y, ux: b.ux * cs - b.uy * sn, uy: b.ux * sn + b.uy * cs, vx: b.vx * cs - b.vy * sn, vy: b.vx * sn + b.vy * cs,
+    spaces: b.spaces.map(sp), ...(b.queue ? { queue: b.queue.map(sp) } : {}),
+    access: b.access ? { ...b.access, ...at(b.access), seg: -1 } : null, // (to be found again by place: see reattach)
+  };
 }
 
 export interface MoveResult {
@@ -145,12 +191,17 @@ export interface MoveResult {
   moved: [Building, Building][];
   /** Buildings cleared: in the way, or along it with no room where it went. */
   cleared: Building[];
+  /** Take it all back, or why not (refused whole once anything has changed along it). */
+  undo: () => string | null;
 }
 
-/** Move it, as planned (planMove, just now: nothing has changed since). Doesn't commit: the caller does. */
-export function applyMove(w: World, plan: MovePlan): MoveResult {
-  const net = w.net, cleared: Building[] = [...plan.victims];
-  for (const b of plan.victims) w.removeBuilding(b.id);
+/** Move it, as planned (planMove, just now: nothing has changed since), or why it can't be after all (then nothing has). Doesn't commit: the caller does. */
+export function applyMove(w: World, plan: MovePlan): MoveResult | string {
+  const kept0 = handPlacedInWay(plan.victims);
+  if (kept0) return kept0;
+  const net = w.net, cleared: Building[] = [...plan.victims], nodesAt = [...plan.moves.keys()].map((id) => net.nodes.get(id)!).map((n) => ({ p0: n, p1: n, p2: n, p3: n }));
+  const watch = new NetWatch(net, boxOf([...plan.pieces.flatMap((p) => [p.c, net.cubic(p.seg)]), ...plan.bent.flatMap((b) => [b.c, net.cubic(b.seg)]), ...nodesAt], 150));
+  for (const b of plan.victims) w.buildings.delete(b.id);
   // The stretch comes up, the junctions it leaves move (bending what else meets them), and it goes down again where it was taken.
   const kept = plan.pieces.map((p) => ({ ...p, was: { ...p.seg } }));
   for (const p of plan.pieces) net.removeSeg(p.seg.id);
@@ -186,20 +237,40 @@ export function applyMove(w: World, plan: MovePlan): MoveResult {
     if (was.made) s.made = was.made;
   }
   net.version++;
-  // What stood along it goes with it, where it still fits; the rest is cleared.
-  const moved: [Building, Building][] = [], placed: Building[] = [];
-  const box = boxOf(plan.pieces.map((p) => p.c), 300);
-  const near = [...w.buildings.values()].filter((b) => b.ox > box[0] && b.ox < box[2] && b.oy > box[1] && b.oy < box[3] && !plan.frontage.includes(b));
-  for (const b of plan.frontage) {
-    const nb = movedBuilding(b, plan.d);
-    w.buildings.delete(b.id);
+  // What stood along it goes with it, where it still fits; the rest is cleared (but not a building placed by hand: then it all stays as it was).
+  const moved: [Building, Building][] = [], placed: Building[] = [], mine = new Set(plan.follow.map(([b]) => b.id));
+  const box = boxOf([...plan.pieces.map((p) => p.c), ...plan.bent.map((b) => b.c)], 300);
+  const near = [...w.buildings.values()].filter((b) => b.ox > box[0] && b.ox < box[2] && b.oy > box[1] && b.oy < box[3] && !mine.has(b.id));
+  for (const [b] of plan.follow) w.buildings.delete(b.id);
+  let stuck: Building | null = null;
+  for (const [b, nb] of plan.follow) {
     reattach(net, [nb]);
-    if (!nb.access || blocked(net, nb, [...near, ...placed])) { w.economy.demolished(b); cleared.push(b); continue; }
+    if (!nb.access || blocked(net, nb, [...near, ...placed])) { cleared.push(b); if (b.handPlaced) stuck ??= b; continue; }
     w.buildings.set(nb.id, nb);
     placed.push(nb);
     moved.push([nb, b]);
   }
-  return { made, moved, cleared };
+  const edit = watch.done(), had = new Set(w.buildings.keys());
+  if (stuck) {
+    undoNet(net, edit, true);
+    for (const [, b] of moved) w.buildings.set(b.id, b);
+    for (const b of cleared) w.buildings.set(b.id, b);
+    return 'There is no room there for a building along it that was placed by hand. Move it somewhere else, or bulldoze that first.';
+  }
+  for (const b of cleared) w.economy.demolished(b);
+  const lines = plan.lines.map((l) => { const was = l.route.stops; l.route.stops = l.stops; return { ...l, was }; });
+  const undo = (): string | null => {
+    if (moved.some(([nb]) => w.buildings.get(nb.id) !== nb)) return 'What went with it has changed since, so it stays where it is.';
+    const ids = new Set([...edit.added.map((s) => s.id), ...edit.changed.map(([s]) => s.id)]);
+    for (const b of w.buildings.values()) if (b.access && ids.has(b.access.seg) && !had.has(b.id)) return 'Buildings have gone up along it since. Move it back by hand instead.';
+    const err = undoNet(net, edit);
+    if (err) return err;
+    for (const l of lines) if (l.route.stops === l.stops) l.route.stops = l.was;
+    for (const [, b] of moved) w.buildings.set(b.id, b);
+    for (const b of cleared) if (!w.buildings.has(b.id) && !blocked(net, b, w.buildings.values())) w.buildings.set(b.id, b);
+    return null;
+  };
+  return { made, moved, cleared, undo };
 }
 
 const swap = <T>(z: { l?: T; r?: T }): { l?: T; r?: T } => ({ ...(z.r !== undefined ? { l: z.r } : {}), ...(z.l !== undefined ? { r: z.l } : {}) });
@@ -213,8 +284,9 @@ function boxOf(cs: Cubic[], m: number): [number, number, number, number] {
 /** What a move says when it's done. */
 export function moveText(plan: MovePlan, r: MoveResult): string {
   const what = plan.pieces.length ? `${ROAD_TYPES[plan.pieces[0].seg.type].name} moved ${Math.round(Math.hypot(plan.d.x, plan.d.y))} m.` : 'Junction moved.';
+  const went = r.moved.filter(([nb, b]) => Math.hypot(nb.ox - b.ox, nb.oy - b.oy) > 0.5).length;
   const n = (k: number, one: string) => `${k} ${one}${k === 1 ? '' : 's'}`;
-  return [what, r.moved.length ? `${n(r.moved.length, 'building')} went with it.` : '', r.cleared.length ? `${n(r.cleared.length, 'building')} made way.` : ''].filter(Boolean).join(' ');
+  return [what, went ? `${n(went, 'building')} went with it.` : '', r.cleared.length ? `${n(r.cleared.length, 'building')} made way.` : ''].filter(Boolean).join(' ');
 }
 
 /** The points of a road's curve every few metres (the preview, and the shared world's metro look). */

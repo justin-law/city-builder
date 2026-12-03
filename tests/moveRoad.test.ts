@@ -18,6 +18,7 @@ describe('moving a road', () => {
     const plan = planMove(w, grab, d);
     if (typeof plan === 'string') throw new Error(plan);
     const r = applyMove(w, plan);
+    if (typeof r === 'string') throw new Error(r);
     w.commit();
     return r;
   };
@@ -79,6 +80,54 @@ describe('moving a road', () => {
     const road = w.net.nearestSeg(P(0, 60), 1)!.seg;
     expect(road.zones?.l ?? road.zones?.r).toBe('res-low');
     for (const [b] of r.moved) expect(w.net.segs.get(b.access!.seg)?.type).toBe('street');
+  });
+
+  it('takes the houses along a road bent to follow, and turns them with it', () => {
+    const w = new World();
+    for (let x = -300; x < 300; x += 200) w.addRoad(straight(P(x, 0), P(x + 200, 0)), 'street', 0);
+    for (let x = -300; x <= 300; x += 200) w.addRoad(straight(P(x, -150), P(x, 150)), 'street', 0);
+    w.commit();
+    let n = 0;
+    for (const x of [-200, 0, 200]) n += w.subdivide(w.net.nearestSeg(P(x, 0), 2)!.seg);
+    w.commit();
+    const r = move(w, grabAt(w, P(0, 0)), { x: 0, y: 40 });
+    expect(r.moved.length + r.cleared.length).toBe(n);
+    expect(r.cleared.length).toBeLessThan(n / 4);
+    // (each still faces the road it is on, square to it: none left behind in a field)
+    for (const b of w.buildings.values()) {
+      const s = w.net.segs.get(b.access!.seg)!, hit = w.net.nearestSeg(b.access!, 1, (o) => o === s)!;
+      expect(Math.hypot(hit.pt.x - b.access!.x, hit.pt.y - b.access!.y)).toBeLessThan(0.6);
+      const c = w.net.cubic(s), dx = c.p3.x - c.p0.x, dy = c.p3.y - c.p0.y;
+      expect(Math.abs(dx * b.vx + dy * b.vy) / Math.hypot(dx, dy)).toBeLessThan(0.02);
+    }
+    expect(r.undo()).toBeNull();
+    w.commit();
+    expect(w.buildings.size).toBe(n);
+  });
+
+  it('takes the bus stops on it along, and undo brings them back', () => {
+    const w = ladder(), far = P(-100, 180), r = w.addRoute([P(0, 0), far], 1);
+    const done = move(w, grabAt(w, P(0, 0)), { x: 0, y: 30 });
+    expect(Math.hypot(r.stops[0].x - P(0, 30).x, r.stops[0].y - P(0, 30).y)).toBeLessThan(0.5);
+    expect(w.net.nearestSeg(r.stops[1], 1)).not.toBeNull();
+    expect(done.undo()).toBeNull();
+    expect(r.stops).toEqual([P(0, 0), far]);
+  });
+
+  it('never clears a building placed by hand: it all stays as it was', () => {
+    const w = ladder(), seg = w.net.nearestSeg(P(0, 0), 2)!.seg;
+    w.subdivide(seg);
+    w.commit();
+    const b = [...w.buildings.values()][0];
+    b.handPlaced = true;
+    // (something hand-placed right where it goes)
+    const wall = { ...b, id: 999999, oy: b.oy + 40, access: null };
+    w.buildings.set(wall.id, wall);
+    const state = () => JSON.stringify([[...w.net.nodes.values()].sort((p, q) => p.id - q.id), [...w.net.segs.values()].sort((p, q) => p.id - q.id), [...w.buildings.keys()].sort()]);
+    const was = state();
+    const plan = planMove(w, grabAt(w, P(0, 0))!, { x: 0, y: 40 });
+    expect(typeof plan === 'string' ? plan : applyMove(w, plan)).toMatch(/placed/);
+    expect(state()).toBe(was);
   });
 
   it('leaves highways, and roads it would bend across others, where they are', () => {

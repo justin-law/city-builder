@@ -15,6 +15,7 @@
  * Maps, hills and terraforming are module globals (world/maps.ts), so a thread holds one host at most.
  */
 import fs from 'node:fs';
+import { moveRefusal } from '../src/world/moveRoad';
 import { Palette, packLot } from '../src/world/savePack';
 import path from 'node:path';
 import { lotCorners } from '../src/world/buildings';
@@ -1225,7 +1226,7 @@ export function createWorldHost(o: HostOptions) {
     const hit = world.net.nearestSeg(p, 8);
     if (hit) {
       const s = hit.seg, t = ROAD_TYPES[s.type];
-      return { what: t.name, kind: 'road', by: s.owner ? nameOf(s.owner) : undefined, made: s.made, mine: ownWork(world, s.owner, me), ...(s.owner && s.owner !== me && ownWork(world, s.owner, me) ? { friend: true } : {}), bulldoze: mayClearRoad(world, s.owner, me), guest: !!s.owner && o.isGuest(s.owner), detail: `${s.lanes} lane${s.lanes === 1 ? '' : 's'}${t.oneWay || s.oneWay ? ' one way' : ' each way'}`, ...(s.bridge ? { bridge: { seg: s.id, style: s.bridge } } : {}), history };
+      return { what: t.name, kind: 'road', by: s.owner ? nameOf(s.owner) : undefined, made: s.made, mine: ownWork(world, s.owner, me), ...(s.owner && s.owner !== me && ownWork(world, s.owner, me) ? { friend: true } : {}), bulldoze: mayClearRoad(world, s.owner, me), ...(mayClearRoad(world, s.owner, me) && !moveRefusal(s, (id) => world.net.nodes.get(id)) ? { move: true } : {}), guest: !!s.owner && o.isGuest(s.owner), detail: `${s.lanes} lane${s.lanes === 1 ? '' : 's'}${t.oneWay || s.oneWay ? ' one way' : ' each way'}`, ...(s.bridge ? { bridge: { seg: s.id, style: s.bridge } } : {}), history };
     }
     return { what: 'Empty land', kind: 'ground', history };
   }

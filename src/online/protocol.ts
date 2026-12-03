@@ -255,6 +255,8 @@ export interface PlaceInfo {
   mine?: boolean; friend?: boolean;
   /** May this player bulldoze it? Their own, or (signed in) a guest's. */
   bulldoze?: boolean;
+  /** A road of theirs (or a guest's) that the Move tool takes. */
+  move?: boolean;
   /** It was made by a guest. */
   guest?: boolean;
   /** A building its owner has named (`what` is that name): what it would be called otherwise. */
