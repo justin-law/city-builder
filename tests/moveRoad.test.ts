@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { straight, type V2 } from '../src/net/geometry';
 import { applyCommand, type Command, type Result } from '../src/online/commands';
 import { applyMove, grabAt, planMove, type MoveGrab } from '../src/world/moveRoad';
+import { snapMove } from '../src/world/moveSnap';
 import { buildRegion } from '../src/world/region';
 import { setZone } from '../src/world/zoning';
 import { World } from '../src/world/world';
@@ -128,6 +129,49 @@ describe('moving a road', () => {
     const plan = planMove(w, grabAt(w, P(0, 0))!, { x: 0, y: 40 });
     expect(typeof plan === 'string' ? plan : applyMove(w, plan)).toMatch(/placed/);
     expect(state()).toBe(was);
+  });
+
+  describe('snapping', () => {
+    it('a dead end dropped near a road goes onto it and joins it', () => {
+      const w = ladder(), end = grabAt(w, P(200, 0))!;
+      w.addRoad(straight(P(230, -200), P(230, 200)), 'street', 0);
+      w.commit();
+      const s = snapMove(w, end, { x: 25, y: 3 }, 8);
+      expect(s.d.x).toBeCloseTo(30);
+      expect(s.d.y).toBeCloseTo(0);
+      move(w, end, s.d);
+      expect(arms(w, P(230, 0))).toBe(3);
+    });
+    it('a side street slides level with the one opposite, and they make one crossroads', () => {
+      const w = new World();
+      w.addRoad(straight(P(-300, 0), P(300, 0)), 'avenue', 0);
+      w.addRoad(straight(P(0, 0), P(0, 150)), 'street', 0);
+      w.addRoad(straight(P(60, 0), P(60, -150)), 'street', 0);
+      w.commit();
+      const g = grabAt(w, P(0, 80))!, s = snapMove(w, g, { x: 56, y: 2 }, 8);
+      expect(s.d.x).toBeCloseTo(60);
+      const r = move(w, g, s.d);
+      expect(arms(w, P(60, 0))).toBe(4);
+      expect(w.net.nearestSeg(P(0, 80), 5)).toBeNull();
+      expect(w.net.nearestSeg(P(0, 0), 1)).not.toBeNull();
+      expect(r.undo()).toBeNull();
+      w.commit();
+      expect(arms(w, P(0, 0))).toBe(3);
+    });
+    it('a bent junction goes back straight between its neighbours', () => {
+      const w = ladder(), g = grabAt(w, P(100, 2))!;
+      move(w, g, { x: 20, y: 12 });
+      const s = snapMove(w, grabAt(w, P(120, 12))!, { x: -17, y: -10 }, 8);
+      expect(s.d.x).toBeCloseTo(-20);
+      expect(s.d.y).toBeCloseTo(-12);
+    });
+    it('a lone road far from anything moves freely', () => {
+      const w = new World();
+      w.addRoad(straight(P(0, 0), P(100, 0)), 'street', 0);
+      w.commit();
+      const d = { x: 60, y: 40 };
+      expect(snapMove(w, grabAt(w, P(50, 0))!, d, 8)).toEqual({ d, note: '', guides: [] });
+    });
   });
 
   it('leaves highways, and roads it would bend across others, where they are', () => {

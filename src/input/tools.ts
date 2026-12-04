@@ -17,6 +17,7 @@ import type { RNode, RSeg } from '../net/network';
 import { canStack, hasAccess, MAX_DECKS, ROAD_TYPES, roadWidth, highwaySpacing, stackError, type RoadTypeId } from '../net/roadTypes';
 import { stackBlocked } from '../world/stackLinks';
 import { BUILD_FAR_TEXT, BUILD_ZOOM_MAX, canBuildAt } from './buildZoom';
+import { snapMove, type MoveSnap } from '../world/moveSnap';
 import { applyMove, grabAt, moveText, planMove, type MoveGrab, type MovePlan } from '../world/moveRoad';
 import { type Building, type BuildingKind, centreOf, handPlacedInWay, isTerminal, isUtility, KINDS, lotCorners } from '../world/buildings';
 import { buildingChunk } from '../render/buildingMesh';
@@ -2120,13 +2121,27 @@ export class Tools {
   }
 
   /** What a press with the Move tool at p takes hold of (a junction or end near it, or else the road). */
+  /** Where a drag settles (moveSnap.ts). Shift: just where it is. */
+  private moveSnapped(grab: MoveGrab, from: V2, to: V2): MoveSnap {
+    const d = { x: to.x - from.x, y: to.y - from.y };
+    if (this.keys.has('shift') || Math.hypot(d.x, d.y) < 1) return { d: { x: Math.round(d.x * 2) / 2, y: Math.round(d.y * 2) / 2 }, note: '', guides: [] };
+    const tol = Math.min(14, Math.max(4, this.metresPerPx(this.touched ? 16 : 10)));
+    const key = `${JSON.stringify(grab)}:${d.x}:${d.y}:${tol}:${this.world.net.version}`;
+    if (this.moveSnapAt?.key === key) return this.moveSnapAt.snap;
+    const s = snapMove(this.world, grab, d, tol);
+    const snap = s.note ? s : { ...s, d: { x: Math.round(d.x * 2) / 2, y: Math.round(d.y * 2) / 2 } };
+    this.moveSnapAt = { key, snap };
+    return snap;
+  }
+  private moveSnapAt: { key: string; snap: MoveSnap } | null = null;
+
   private moveGrabAt(p: V2): MoveGrab | null {
     return grabAt(this.world, p, Math.min(20, Math.max(6, this.metresPerPx(this.touched ? FINGER_PX : 6))));
   }
 
   /** The move a drag from `from` to `to` would make (worked out again only when the drag gets somewhere new). */
   private movePlan(grab: MoveGrab, from: V2, to: V2): MovePlan | string {
-    const d = { x: Math.round((to.x - from.x) * 2) / 2, y: Math.round((to.y - from.y) * 2) / 2 };
+    const { d } = this.moveSnapped(grab, from, to);
     const key = `${JSON.stringify(grab)}:${d.x}:${d.y}:${this.world.net.version}`;
     if (this.movePlanned?.key !== key) this.movePlanned = { key, plan: planMove(this.world, grab, d) };
     return this.movePlanned.plan;
@@ -2172,7 +2187,9 @@ export class Tools {
       this.ev.onInfo(`<p class="hint">${plan}</p>`);
       return;
     }
-    this.ev.onInfo(null);
+    const snap = this.moveSnapped(h.grab, h.from, h.to);
+    this.ev.onInfo(snap.note ? `<p class="hint">Snapped: ${snap.note} <small>(Shift: free)</small></p>` : null);
+    for (const [a, b] of snap.guides) if (Math.hypot(b.x - a.x, b.y - a.y) > 1) this.ribbon(straight(a, b), Math.max(1, this.metresPerPx(2)), 0.4, HILITE);
     // (where it was, faint; where it goes, and what bends with it, in blue; what it lands on in red; what goes with it, at its new place)
     for (const { seg } of plan.pieces) this.ribbon(net.cubic(seg), net.halfWidth(seg) * 2, 0, HILITE, seg);
     for (const { seg, c } of plan.pieces) this.ribbon(c, net.halfWidth(seg) * 2 + 2, 0.3, GOOD);

@@ -27,6 +27,8 @@ export interface MovePlan {
   moves: Map<number, V2>;
   /** The other roads meeting those nodes, and the shape each is bent to. */
   bent: { seg: RSeg; c: Cubic }[];
+  /** Junctions it leaves behind for others. */
+  left: number[];
   /** What stands along the stretch and the roads bent: each, and as it would be, gone with its road (where it still fits). */
   follow: [Building, Building][];
   /** Bus and tram lines with stops along them, and their stops as they would be. */
@@ -56,13 +58,18 @@ export function grabAt(w: World, p: V2, r = 6): MoveGrab | null {
   return { seg: hit.seg.id };
 }
 
+/** Which way a stretch-end at `node` slides: along the straight road it meets in the middle of, or null (it goes with the stretch). */
+export function slideDir(w: World, node: RNode, others: RSeg[]): V2 | null {
+  if (others.length !== 2 || others[0].type !== others[1].type) return null;
+  const net = w.net, dir = (s: RSeg) => { const c = net.cubic(s), t = tangent(c, s.a === node.id ? 0 : 1); return s.a === node.id ? t : { x: -t.x, y: -t.y }; };
+  const u = dir(others[0]), v = dir(others[1]);
+  return u.x * v.x + u.y * v.y < -0.97 ? u : null;
+}
+
 /** The node a stretch-end at `node` goes to: a junction in the middle of a straight road slides along it rather than kinking it. */
 function slide(w: World, node: RNode, others: RSeg[], d: V2): V2 {
-  if (others.length === 2 && others[0].type === others[1].type) {
-    const net = w.net, dir = (s: RSeg) => { const c = net.cubic(s), t = tangent(c, s.a === node.id ? 0 : 1); return s.a === node.id ? t : { x: -t.x, y: -t.y }; };
-    const u = dir(others[0]), v = dir(others[1]);
-    if (u.x * v.x + u.y * v.y < -0.97) { const k = d.x * u.x + d.y * u.y; return { x: node.x + u.x * k, y: node.y + u.y * k }; }
-  }
+  const u = slideDir(w, node, others);
+  if (u) { const k = d.x * u.x + d.y * u.y; return { x: node.x + u.x * k, y: node.y + u.y * k }; }
   return { x: node.x + d.x, y: node.y + d.y };
 }
 
@@ -73,7 +80,7 @@ export function planMove(w: World, grab: MoveGrab, d: V2): MovePlan | string {
   if (!(len >= 1)) return 'Drag it to where it should go.';
   if (len > MOVE_MAX) return `Too far: move it up to ${MOVE_MAX} m at a time.`;
   const at = (id: number) => net.nodes.get(id);
-  const pieces: MovePlan['pieces'] = [], moves = new Map<number, V2>();
+  const pieces: MovePlan['pieces'] = [], moves = new Map<number, V2>(), left: number[] = [];
   if ('seg' in grab) {
     const s = net.segs.get(grab.seg);
     if (!s) return 'That road has gone.';
@@ -86,8 +93,11 @@ export function planMove(w: World, grab: MoveGrab, d: V2): MovePlan | string {
     for (const id of [start, end]) {
       const n = net.nodes.get(id)!, others = net.segsAt(id).filter((o) => !mine.has(o.id));
       const q = others.length ? slide(w, n, others, d) : { x: n.x + d.x, y: n.y + d.y };
-      to.set(id, q);
-      if (others.length) moves.set(id, q);
+      // (slid onto a junction of the road it meets: it joins that one, and where it was is left as plain road)
+      const onto = others.length && slideDir(w, n, others) ? net.nearestNode(q, 1, undefined, (o) => o.id !== id && net.mayJoin(s.type, o) && net.reachable(o)) : null;
+      to.set(id, onto ? { x: onto.x, y: onto.y } : q);
+      if (others.length && !onto) moves.set(id, q);
+      if (onto) left.push(id);
     }
     for (const p of run) {
       const was = p.flip ? reverse(net.cubic(p.seg)) : net.cubic(p.seg);
@@ -103,7 +113,15 @@ export function planMove(w: World, grab: MoveGrab, d: V2): MovePlan | string {
     const n = net.nodes.get(grab.node);
     if (!n) return 'That junction has gone.';
     if (!movable(n)) return 'Only roads on the ground can be moved for now.';
-    moves.set(n.id, { x: n.x + d.x, y: n.y + d.y });
+    const q = { x: n.x + d.x, y: n.y + d.y }, at1 = net.segsAt(n.id);
+    if (at1.length === 1) {
+      // (a dead end: its road is laid again to there, so that it joins what it comes to)
+      const s = at1[0], why = moveRefusal(s, at);
+      if (why) return why;
+      const c = followEnds(net.cubic(s), s.a === n.id ? q : null, s.b === n.id ? q : null);
+      if (cubicLength(c) < MIN_SEG) return 'Too short: a road has to be at least 8 m long.';
+      pieces.push({ seg: s, flip: false, c });
+    } else moves.set(n.id, q);
   }
   // The roads meeting what moves, bent to follow.
   const moving = new Set(pieces.map((p) => p.seg.id)), bent: MovePlan['bent'] = [];
@@ -166,7 +184,7 @@ export function planMove(w: World, grab: MoveGrab, d: V2): MovePlan | string {
   const going = new Set(follow.map(([b]) => b.id)), victims = new Map<number, Building>();
   for (const p of pieces) for (const v of w.roadVictims(p.c, p.seg.type)) if (!going.has(v.id)) victims.set(v.id, v);
   for (const b of bent) for (const v of w.roadVictims(b.c, b.seg.type)) if (!going.has(v.id)) victims.set(v.id, v);
-  return { grab, d, pieces, moves, bent, follow, lines, victims: [...victims.values()] };
+  return { grab, d, pieces, moves, bent, left, follow, lines, victims: [...victims.values()] };
 }
 
 const add = (p: V2, d: V2): V2 => ({ x: p.x + d.x, y: p.y + d.y });
@@ -236,6 +254,7 @@ export function applyMove(w: World, plan: MovePlan): MoveResult | string {
     if (was.owner) s.owner = was.owner;
     if (was.made) s.made = was.made;
   }
+  for (const id of plan.left) if (net.nodes.has(id)) net.join(id);
   net.version++;
   // What stood along it goes with it, where it still fits; the rest is cleared (but not a building placed by hand: then it all stays as it was).
   const moved: [Building, Building][] = [], placed: Building[] = [], mine = new Set(plan.follow.map(([b]) => b.id));
@@ -283,7 +302,7 @@ function boxOf(cs: Cubic[], m: number): [number, number, number, number] {
 
 /** What a move says when it's done. */
 export function moveText(plan: MovePlan, r: MoveResult): string {
-  const what = plan.pieces.length ? `${ROAD_TYPES[plan.pieces[0].seg.type].name} moved ${Math.round(Math.hypot(plan.d.x, plan.d.y))} m.` : 'Junction moved.';
+  const what = plan.pieces.length && 'node' in plan.grab ? 'Road end moved.' : plan.pieces.length ? `${ROAD_TYPES[plan.pieces[0].seg.type].name} moved ${Math.round(Math.hypot(plan.d.x, plan.d.y))} m.` : 'Junction moved.';
   const went = r.moved.filter(([nb, b]) => Math.hypot(nb.ox - b.ox, nb.oy - b.oy) > 0.5).length;
   const n = (k: number, one: string) => `${k} ${one}${k === 1 ? '' : 's'}`;
   return [what, went ? `${n(went, 'building')} went with it.` : '', r.cleared.length ? `${n(r.cleared.length, 'building')} made way.` : ''].filter(Boolean).join(' ');

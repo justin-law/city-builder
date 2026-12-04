@@ -115,7 +115,7 @@ const roadList = (): BuildItem[] => [
     hint: 'Tap a road you built (or, signed in, a guest built): one-way, then turned round, then two-way again.', icon: '<path d="M3 10h13"/><path d="m12 6 4 4-4 4"/>' },
   // Grab a road and drag it (world/moveRoad.ts): roads joined to it bend to follow, what stands along it goes with it.
   { id: 'move', label: 'Move a road', sub: 'Drag a road you built somewhere else. Roads joined to it follow; its zoning and buildings go with it.', tool: 'move' as ToolId, cost: '2', allowed: true, noDraft: true as const,
-    hint: 'Press on a road you built and drag it where it should go. Press on a junction or a dead end to move just that point.', icon: '<path d="M4 6h12M4 14h12" stroke-dasharray="2 2"/><path d="M10 2v16M7 5l3-3 3 3M7 15l3 3 3-3"/>' },
+    hint: 'Press on a road you built and drag it where it should go. Press on a junction or a dead end to move just that point. It snaps to roads, right angles and straight lines (Shift: free).', icon: '<path d="M4 6h12M4 14h12" stroke-dasharray="2 2"/><path d="M10 2v16M7 5l3-3 3 3M7 15l3 3 3-3"/>' },
 ];
 
 /** Every zone, none folded under More: they are few, and the group headings (Homes, Shops, Offices, Industry and farms) make each easy to find. */
